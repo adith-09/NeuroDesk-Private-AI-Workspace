@@ -193,7 +193,7 @@ npm run dev
 
 ## Automated Verification Suite
 
-Run the automated test suite covering all 9 core backend endpoints:
+Run the automated test suite covering all 13 core backend endpoints:
 ```powershell
 python backend/test_api.py
 ```
@@ -208,6 +208,28 @@ Output:
 [PASS] Benchmark API verified: 6 hardware metrics tested
 [PASS] Scenario Player API verified: Persona 'developer' loaded successfully
 [PASS] Hexagon Tensor Graph API verified: 6 pipeline execution stages mapped
+[PASS] Real Desktop Scanner API verified: 35 live windows detected
+[PASS] Real Code Sandbox API verified: Ran in 122.92 ms
+[PASS] Live GEMM Benchmark verified: 512 x 512 -> 45.57 GFLOPs (NPU speedup: 3.8x faster on Qualcomm Hexagon NPU)
+[PASS] Spaced Repetition API verified: SM-2 next review in 3 days
 
-ALL 9 BACKEND API TESTS PASSED SUCCESSFULLY!
+ALL 13 BACKEND API TESTS PASSED WITH 100% SUCCESS!
 ```
+
+---
+
+## 📽 Pitch Deck & Presentation Mode
+
+NeuroDesk comes with two presentation tools ready for hackathon judges:
+1. **PowerPoint Presentation File:** `NeuroDesk_Hackathon_Pitch.pptx` in the project root directory (8 professional slides designed with the Qualcomm Snapdragon & HP AI PC color palette).
+2. **Interactive In-App Pitch Presentation Screen:** Navigate to `http://localhost:3000/pitch` (or click "Pitch Deck" in the sidebar) for a full-screen, presenter-ready slide show with speaker notes and 1-click live demo jump buttons.
+
+---
+
+## 🚀 1-Click GitHub Deployment
+
+To upload and publish NeuroDesk on GitHub:
+1. Double-click `github_push.bat` (or run `.\github_push.bat` in terminal).
+2. Paste your repository URL from GitHub (e.g. `https://github.com/your-username/NeuroDesk.git`).
+3. For full details, see the complete [GITHUB_GUIDE.md](file:///c:/Users/pvdha/Desktop/Snapdrogon/GITHUB_GUIDE.md).
+
