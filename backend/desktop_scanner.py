@@ -19,7 +19,8 @@ def scan_real_desktop_windows() -> List[Dict[str, Any]]:
             ['tasklist', '/v', '/fo', 'csv'],
             capture_output=True,
             text=True,
-            errors='ignore'
+            errors='ignore',
+            timeout=4.0
         )
         if res.returncode != 0:
             return []
