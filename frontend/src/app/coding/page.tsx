@@ -17,10 +17,13 @@ import {
   AlertCircle, 
   CheckCircle2, 
   ArrowRight,
-  Terminal
+  Terminal,
+  Layers
 } from "lucide-react";
+import { apiGet, apiPost } from "@/lib/api";
+import Markdown from "@/components/Markdown";
 
-const SAMPLE_PYTHON_CODE = `# Snapdragon NPU Context Inference Kernel
+const SAMPLE_PYTHON_CODE = `# Context scoring helper (sample with deliberate issues)
 import time
 import numpy as np
 
@@ -59,72 +62,57 @@ export default function CodingAssistantPage() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<any>(null);
 
-  // Pseudocode and Tensor Graph tabs
-  const [activeTab, setActiveTab] = useState<"code_review" | "pseudocode" | "tensor_graph">("code_review");
+  const [activeTab, setActiveTab] = useState<"code_review" | "pseudocode" | "model">("code_review");
   const [pseudocode, setPseudocode] = useState(SAMPLE_PSEUDOCODE);
+  const [targetLang, setTargetLang] = useState("python");
   const [generatedCode, setGeneratedCode] = useState("");
   const [isConverting, setIsConverting] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [tensorGraph, setTensorGraph] = useState<any[]>([]);
+  const [modelInfo, setModelInfo] = useState<any>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [executionResult, setExecutionResult] = useState<any>(null);
+  const [error, setError] = useState("");
 
   const handleRunCode = async () => {
     setIsExecuting(true);
     setExecutionResult(null);
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/coding/execute", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setExecutionResult(data);
-      }
-    } catch (e) {
-      console.error(e);
-      setExecutionResult({ status: "error", returncode: -1, stderr: "Failed to connect to local execution sandbox." });
+      setExecutionResult(await apiPost("/api/coding/execute", { code }));
+    } catch (e: any) {
+      setExecutionResult({ status: "error", returncode: -1, stderr: e.message });
     } finally {
       setIsExecuting(false);
     }
   };
 
-  const fetchTensorGraph = async () => {
+  const fetchModelInfo = async () => {
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/npu/tensor-graph");
-      if (res.ok) {
-        const data = await res.json();
-        setTensorGraph(data);
-      }
-    } catch (e) {
-      console.error(e);
+      setModelInfo(await apiGet("/api/ai/model"));
+    } catch (e: any) {
+      setError(e.message);
     }
   };
 
-  // Initial code analysis
+  // Show the last saved review instead of re-running the model on every page load.
   useEffect(() => {
-    handleAnalyze();
+    apiGet("/api/coding")
+      .then((last) => {
+        if (last?.code && last.bugs?.length) {
+          setCode(last.code);
+          setLanguage(last.language || "python");
+          setAnalysisResult(last);
+        }
+      })
+      .catch((e) => setError(`Backend not reachable: ${e.message}`));
   }, []);
 
   const handleAnalyze = async () => {
     setIsAnalyzing(true);
+    setError("");
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/coding/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code: code,
-          language: language,
-          title: "npu_context_scoring.py"
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setAnalysisResult(data);
-      }
-    } catch (e) {
-      console.error(e);
+      setAnalysisResult(await apiPost("/api/coding/analyze", { code, language, title: `snippet.${language === "python" ? "py" : language}` }));
+    } catch (e: any) {
+      setError(e.message);
     } finally {
       setIsAnalyzing(false);
     }
@@ -132,21 +120,12 @@ export default function CodingAssistantPage() {
 
   const handleConvertPseudocode = async () => {
     setIsConverting(true);
+    setError("");
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/coding/pseudocode", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          pseudocode: pseudocode,
-          target_lang: "python"
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setGeneratedCode(data.generated_code);
-      }
-    } catch (e) {
-      console.error(e);
+      const data = await apiPost("/api/coding/pseudocode", { pseudocode, target_lang: targetLang });
+      setGeneratedCode(data.generated_code);
+    } catch (e: any) {
+      setError(e.message);
     } finally {
       setIsConverting(false);
     }
@@ -168,11 +147,12 @@ export default function CodingAssistantPage() {
               On-Device Coding Assistant
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-              Snapdragon ARM64 & NPU Optimized
+              Local LLM Review
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Explain complex code, detect runtime bugs, generate docstrings, translate pseudocode, and optimize numerical loops for Qualcomm Hexagon NPU.
+            Explain code, find bugs (Python syntax errors are checked by the real parser), get improvement ideas and docstrings,
+            convert pseudocode, and run Python locally.
           </p>
         </div>
 
@@ -200,19 +180,21 @@ export default function CodingAssistantPage() {
           </button>
           <button
             onClick={() => {
-              setActiveTab("tensor_graph");
-              if (!tensorGraph.length) fetchTensorGraph();
+              setActiveTab("model");
+              if (!modelInfo) fetchModelInfo();
             }}
             className={`px-4 py-2 rounded-lg transition-all cursor-pointer ${
-              activeTab === "tensor_graph"
+              activeTab === "model"
                 ? "bg-cyan-600 text-white font-semibold"
                 : "text-slate-400 hover:text-slate-200"
             }`}
           >
-            Hexagon NPU Tensor Graph
+            Model Inspector
           </button>
         </div>
       </div>
+
+      {error && <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">{error}</div>}
 
       {activeTab === "code_review" ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -227,7 +209,7 @@ export default function CodingAssistantPage() {
                     <span className="w-3 h-3 rounded-full bg-amber-500/70" />
                     <span className="w-3 h-3 rounded-full bg-emerald-500/70" />
                   </div>
-                  <span className="text-xs font-mono text-slate-300 ml-2">npu_context_scoring.py</span>
+                  <span className="text-xs font-mono text-slate-300 ml-2">snippet.{language === "python" ? "py" : language}</span>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -238,14 +220,18 @@ export default function CodingAssistantPage() {
                   >
                     <option value="python">Python</option>
                     <option value="typescript">TypeScript</option>
-                    <option value="cpp">C++ (DirectML)</option>
+                    <option value="javascript">JavaScript</option>
+                    <option value="cpp">C++</option>
+                    <option value="java">Java</option>
+                    <option value="go">Go</option>
+                    <option value="rust">Rust</option>
                   </select>
 
                   <button
                     onClick={handleRunCode}
-                    disabled={isExecuting}
+                    disabled={isExecuting || language !== "python"}
                     className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-all cursor-pointer disabled:opacity-40"
-                    title="Runs this code in a real isolated Python subprocess on your PC"
+                    title="Runs this Python code in a subprocess on your PC (5 s limit). Only run code you trust."
                   >
                     {isExecuting ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -265,7 +251,7 @@ export default function CodingAssistantPage() {
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    <span>Analyze</span>
+                    <span>{isAnalyzing ? "Reviewing…" : "Analyze"}</span>
                   </button>
                 </div>
               </div>
@@ -296,7 +282,7 @@ export default function CodingAssistantPage() {
                 <pre className="text-slate-300 max-h-36 overflow-y-auto whitespace-pre-wrap leading-relaxed text-[11px]">
                   {executionResult
                     ? (executionResult.stdout || executionResult.stderr || "(Code executed successfully with zero stdout output)")
-                    : "Ready. Click 'Run Code Live' to execute on this local Snapdragon PC."}
+                    : language === "python" ? "Ready. Click 'Run Code Live' to execute on this PC." : "Run is available for Python only."}
                 </pre>
               </div>
             </div>
@@ -304,20 +290,28 @@ export default function CodingAssistantPage() {
 
           {/* Right: AI Insights, Bug Scan & Snapdragon Optimizations (6 cols) */}
           <div className="lg:col-span-6 space-y-4">
-            {/* Snapdragon Optimization Banner */}
-            <div className="p-4 rounded-xl bg-gradient-to-r from-rose-500/10 via-amber-500/10 to-cyan-500/10 border border-rose-500/30 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Cpu className="w-5 h-5 text-rose-400 shrink-0" />
-                <div>
-                  <h4 className="text-xs font-bold text-white font-mono">Snapdragon Hexagon NPU Offloading</h4>
-                  <p className="text-[11px] text-slate-300">
-                    Calculated GEMM speedup: 3.8x with DirectML Execution Provider
-                  </p>
-                </div>
-              </div>
-              <span className="text-[10px] font-mono px-2 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                -68% CPU Power
+            {/* What the code does */}
+            <div className="glass-panel p-5 rounded-2xl border border-slate-800/80 space-y-2">
+              <span className="text-xs font-mono uppercase text-cyan-400 font-bold flex items-center gap-1.5">
+                <FileText className="w-4 h-4" /> Explanation
               </span>
+              {isAnalyzing ? (
+                <p className="text-xs text-slate-400 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> The local model is reading your code…</p>
+              ) : analysisResult ? (
+                <>
+                  <Markdown text={analysisResult.explanation || ""} />
+                  {analysisResult.hardware_rating && (
+                    <p className="text-[11px] font-mono text-emerald-300 pt-1">Verdict: {analysisResult.hardware_rating}</p>
+                  )}
+                  {analysisResult.stats && (
+                    <p className="text-[10px] font-mono text-slate-500">
+                      {analysisResult.stats.model} · {analysisResult.stats.output_tokens} tokens · {analysisResult.stats.tokens_per_sec} tok/s · {(analysisResult.stats.total_ms / 1000).toFixed(1)} s
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs text-slate-400">Click Analyze to review the code with the local model.</p>
+              )}
             </div>
 
             {/* Bugs Detected Section */}
@@ -326,7 +320,7 @@ export default function CodingAssistantPage() {
                 <span className="text-xs font-mono uppercase text-rose-400 font-bold flex items-center gap-1.5">
                   <Bug className="w-4 h-4" /> Detected Bugs & Warnings ({analysisResult?.bugs?.length || 0})
                 </span>
-                <span className="text-[10px] font-mono text-slate-400">Air-Gapped Linting</span>
+                <span className="text-[10px] font-mono text-slate-400">AST parser + local model</span>
               </div>
 
               <div className="space-y-2.5">
@@ -357,7 +351,7 @@ export default function CodingAssistantPage() {
             {/* Suggested Hardware Optimizations */}
             <div className="glass-panel p-5 rounded-2xl border border-slate-800/80 space-y-3">
               <span className="text-xs font-mono uppercase text-cyan-400 font-bold flex items-center gap-1.5">
-                <Zap className="w-4 h-4" /> Hardware & Architecture Suggestions
+                <Zap className="w-4 h-4" /> Suggested Improvements
               </span>
 
               <div className="space-y-2.5">
@@ -401,8 +395,17 @@ export default function CodingAssistantPage() {
           {/* Pseudocode Input */}
           <div className="glass-panel p-5 rounded-2xl border border-slate-800 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-mono uppercase text-slate-300 font-bold">
-                Natural Language / Pseudocode Input
+              <span className="text-xs font-mono uppercase text-slate-300 font-bold flex items-center gap-2">
+                Pseudocode →
+                <select
+                  value={targetLang}
+                  onChange={(e) => setTargetLang(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 text-xs text-slate-300 rounded px-2 py-1 normal-case"
+                >
+                  {["python", "typescript", "javascript", "java", "go", "rust", "cpp"].map((l) => (
+                    <option key={l} value={l}>{l}</option>
+                  ))}
+                </select>
               </span>
               <button
                 onClick={handleConvertPseudocode}
@@ -410,7 +413,7 @@ export default function CodingAssistantPage() {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-medium transition-all cursor-pointer disabled:opacity-40"
               >
                 {isConverting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                <span>Convert to Python</span>
+                <span>Convert</span>
               </button>
             </div>
 
@@ -426,7 +429,7 @@ export default function CodingAssistantPage() {
           <div className="glass-panel p-5 rounded-2xl border border-slate-800 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-mono uppercase text-emerald-400 font-bold flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" /> Production-Ready Code (Snapdragon ARM64)
+                <CheckCircle2 className="w-4 h-4" /> Generated {targetLang} (review before use)
               </span>
               {generatedCode && (
                 <button
@@ -440,86 +443,55 @@ export default function CodingAssistantPage() {
             </div>
 
             <pre className="w-full bg-[#070b14] text-slate-200 font-mono text-xs sm:text-sm p-4 rounded-xl border border-slate-800 overflow-x-auto min-h-[340px] leading-relaxed">
-              {generatedCode || "# Click 'Convert to Python' to synthesize production-ready code with the Snapdragon On-Device AI engine."}
+              {isConverting ? "# Generating with the local model…" : generatedCode || "# Click 'Convert' to generate code with the local model."}
             </pre>
           </div>
         </div>
       ) : (
-        /* TAB 3: HEXAGON NPU TENSOR EXECUTION GRAPH */
+        /* TAB 3: MODEL INSPECTOR (real facts read from the model file by Ollama) */
         <div className="glass-panel p-6 rounded-2xl border border-slate-800/80 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
             <div>
               <div className="flex items-center gap-2">
-                <Cpu className="w-5 h-5 text-rose-400" />
-                <h3 className="text-base font-bold text-white font-mono">
-                  Qualcomm Hexagon NPU INT4 Execution Pipeline
-                </h3>
+                <Layers className="w-5 h-5 text-cyan-400" />
+                <h3 className="text-base font-bold text-white font-mono">{modelInfo?.model || "Loading model details…"}</h3>
               </div>
               <p className="text-xs text-slate-400 font-mono mt-0.5">
-                Target Silicon: Hexagon Vector eXtensions (HVX 1024-bit) & Hexagon Tensor Engine (HTE)
+                Read from the model file's metadata via Ollama's /api/show. This is what actually runs your requests.
               </p>
             </div>
-
-            <div className="flex items-center gap-2 font-mono text-xs">
-              <span className="px-2.5 py-1 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                DirectML Execution Provider
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                INT4 Symmetric Quantization
-              </span>
-            </div>
-          </div>
-
-          {/* Pipeline Stages Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {(tensorGraph.length > 0 ? tensorGraph : [
-              { id: "stage-1", name: "Embedding Tokenizer", target_hardware: "Qualcomm Oryon ARM64 Core", instruction_set: "ARMv8.7-A NEON SIMD", latency_us: 120, power_mw: 350, status: "active" },
-              { id: "stage-2", name: "QKV Linear Projection", target_hardware: "Qualcomm Hexagon NPU (HTE)", instruction_set: "Hexagon Tensor Engine INT4 GEMM", latency_us: 840, power_mw: 1100, status: "accelerated" },
-              { id: "stage-3", name: "Rotary Positional Embedding (RoPE)", target_hardware: "Hexagon Vector eXtensions (HVX)", instruction_set: "1024-bit SIMD Vector Ops", latency_us: 320, power_mw: 620, status: "accelerated" },
-              { id: "stage-4", name: "Flash-Attention Core Kernel", target_hardware: "Qualcomm Hexagon NPU DirectML", instruction_set: "Fused Multi-Head Attention", latency_us: 2100, power_mw: 2150, status: "accelerated" },
-              { id: "stage-5", name: "SwiGLU & Layer Normalization", target_hardware: "Hexagon Vector eXtensions (HVX)", instruction_set: "Pointwise Vector Math", latency_us: 410, power_mw: 720, status: "accelerated" },
-              { id: "stage-6", name: "Logit Sampler & Token Emission", target_hardware: "Qualcomm Oryon ARM64 Core", instruction_set: "ArgMax Top-K Vector Filter", latency_us: 190, power_mw: 380, status: "active" }
-            ]).map((stage: any, sIdx: number) => (
-              <div
-                key={stage.id}
-                className="p-4 rounded-xl bg-slate-900/70 border border-slate-800 space-y-3 relative overflow-hidden group hover:border-cyan-500/40 transition-all"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-slate-800 text-slate-400">
-                    STAGE 0{sIdx + 1}
-                  </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                    {stage.status === "accelerated" ? "NPU Accelerated" : "Oryon Core"}
-                  </span>
-                </div>
-
-                <div>
-                  <h4 className="text-sm font-bold text-white font-mono">{stage.name}</h4>
-                  <p className="text-xs text-slate-400 mt-1">{stage.target_hardware}</p>
-                </div>
-
-                <div className="pt-2 border-t border-slate-800/80 space-y-1 font-mono text-[11px] text-slate-400">
-                  <div className="flex justify-between">
-                    <span>Kernel ISA:</span>
-                    <span className="text-cyan-300 truncate max-w-[150px]">{stage.instruction_set}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Latency:</span>
-                    <span className="text-emerald-400">{stage.latency_us} µs</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Power:</span>
-                    <span className="text-amber-400">{stage.power_mw} mW</span>
-                  </div>
-                </div>
+            {modelInfo && (
+              <div className="flex items-center gap-2 font-mono text-xs">
+                <span className="px-2.5 py-1 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">{modelInfo.processor}</span>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">{modelInfo.quantization}</span>
               </div>
-            ))}
+            )}
           </div>
 
-          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between text-xs text-slate-400 font-mono">
-            <span>Unified Memory Bandwidth: 136 GB/s LPDDR5x</span>
-            <span className="text-cyan-400">Total Graph Latency: ~3.97 ms / token</span>
-          </div>
+          {modelInfo && (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+              {[
+                ["Architecture", modelInfo.architecture, "Model family / layer design"],
+                ["Parameters", modelInfo.parameter_size || (modelInfo.parameter_count && `${(modelInfo.parameter_count / 1e9).toFixed(2)} B`), "Learned weights"],
+                ["Quantization", modelInfo.quantization, "Bits per weight format (smaller = faster, less RAM)"],
+                ["File format", modelInfo.format, "On-disk format"],
+                ["Transformer layers", modelInfo.block_count, "Stacked attention + MLP blocks"],
+                ["Context length", modelInfo.context_length?.toLocaleString(), "Max tokens it was trained to see"],
+                ["Embedding size", modelInfo.embedding_length?.toLocaleString(), "Width of each token vector"],
+                ["Attention heads", modelInfo.attention_heads && `${modelInfo.attention_heads} (KV: ${modelInfo.kv_heads ?? "?"})`, "Fewer KV heads = grouped-query attention"],
+                ["Feed-forward size", modelInfo.feed_forward_length?.toLocaleString(), "Hidden width of each MLP"],
+                ["Vocabulary", modelInfo.vocab_size?.toLocaleString(), "Distinct tokens"],
+                ["RoPE base", modelInfo.rope_freq_base?.toLocaleString(), "Rotary position encoding frequency"],
+                ["GPU memory", modelInfo.vram_gb !== null && modelInfo.vram_gb !== undefined ? `${modelInfo.vram_gb} GB` : "–", "VRAM used while loaded"],
+              ].map(([label, value, hint]) => (
+                <div key={label as string} className="p-4 rounded-xl bg-slate-900/70 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-mono uppercase text-slate-400">{label}</span>
+                  <div className="text-sm font-bold text-white font-mono">{value ?? "n/a"}</div>
+                  <p className="text-[10px] text-slate-500">{hint}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

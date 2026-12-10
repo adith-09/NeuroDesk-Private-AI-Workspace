@@ -10,6 +10,7 @@ import {
   Check, 
   Loader2 
 } from "lucide-react";
+import { API_BASE } from "@/lib/api";
 
 interface ScenarioPlayerProps {
   onScenarioApplied?: () => void;
@@ -55,7 +56,7 @@ export default function ScenarioPlayer({ onScenarioApplied }: ScenarioPlayerProp
     setIsApplying(true);
     setActivePersona(pId);
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/scenarios/apply", {
+      const res = await fetch(`${API_BASE}/api/scenarios/apply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scenario_id: pId }),

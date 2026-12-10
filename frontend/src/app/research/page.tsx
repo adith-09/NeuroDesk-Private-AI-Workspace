@@ -16,6 +16,8 @@ import {
   Download, 
   SlidersHorizontal 
 } from "lucide-react";
+import { apiGet, apiPost } from "@/lib/api";
+import Markdown from "@/components/Markdown";
 
 export default function ResearchHubPage() {
   const [researchData, setResearchData] = useState<any>(null);
@@ -24,19 +26,17 @@ export default function ResearchHubPage() {
   const [copiedReview, setCopiedReview] = useState(false);
   const [activeTab, setActiveTab] = useState<"matrix" | "literature_review">("matrix");
 
+  const [error, setError] = useState("");
+
   const fetchResearch = async () => {
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/research");
-      if (res.ok) {
-        const data = await res.json();
-        setResearchData(data);
-        if (data.available_papers && data.available_papers.length > 0) {
-          // Select first two papers by default
-          setSelectedPapers(data.available_papers.slice(0, 2).map((p: any) => p.id));
-        }
+      const data = await apiGet("/api/research");
+      setResearchData(data);
+      if (data.available_papers?.length > 0) {
+        setSelectedPapers(data.available_papers.slice(0, 2).map((p: any) => p.id));
       }
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message);
     }
   };
 
@@ -45,42 +45,31 @@ export default function ResearchHubPage() {
   }, []);
 
   const togglePaper = (id: string) => {
-    if (selectedPapers.includes(id)) {
-      if (selectedPapers.length > 1) {
-        setSelectedPapers(selectedPapers.filter((p) => p !== id));
-      }
-    } else {
-      setSelectedPapers([...selectedPapers, id]);
-    }
+    if (selectedPapers.includes(id)) setSelectedPapers(selectedPapers.filter((p) => p !== id));
+    else setSelectedPapers([...selectedPapers, id]);
   };
 
   const handleRunComparison = async () => {
     if (selectedPapers.length < 2) return;
     setIsComparing(true);
+    setError("");
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/research/compare", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          paper_ids: selectedPapers,
-          title: "Multi-Paper CleanTech & Edge AI Comparative Synthesis",
-        }),
+      const result = await apiPost("/api/research/compare", {
+        paper_ids: selectedPapers,
+        title: `Comparison of ${selectedPapers.length} documents`,
       });
-      if (res.ok) {
-        const result = await res.json();
-        setResearchData((prev: any) => ({
-          ...prev,
-          active_project: {
-            ...prev?.active_project,
-            comparison_matrix: result.matrix,
-            literature_review: result.literature_review,
-            citations_count: result.citations_count,
-            common_themes: result.common_themes,
-          },
-        }));
-      }
-    } catch (e) {
-      console.error(e);
+      setResearchData((prev: any) => ({
+        ...prev,
+        active_project: {
+          title: result.title,
+          comparison_matrix: result.matrix,
+          literature_review: result.literature_review,
+          citations_count: result.citations_count,
+          common_themes: result.common_themes,
+        },
+      }));
+    } catch (e: any) {
+      setError(e.message);
     } finally {
       setIsComparing(false);
     }
@@ -112,7 +101,7 @@ export default function ResearchHubPage() {
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Simultaneously ingest multiple research documents, cross-evaluate findings, identify divergences, and draft comprehensive literature reviews.
+            Pick 2+ documents. The local model profiles each one, builds a side-by-side matrix, and drafts a cited literature review.
           </p>
         </div>
 
@@ -125,7 +114,7 @@ export default function ResearchHubPage() {
           {isComparing ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Cross-Synthesizing on NPU...</span>
+              <span>Reading papers with local model… (~1 min)</span>
             </>
           ) : (
             <>
@@ -135,6 +124,8 @@ export default function ResearchHubPage() {
           )}
         </button>
       </div>
+
+      {error && <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">{error}</div>}
 
       {/* 1. Paper Selector Carousel / Grid */}
       <div className="glass-panel p-5 rounded-2xl border border-slate-800/80 space-y-3">
@@ -172,7 +163,7 @@ export default function ResearchHubPage() {
                     {paper.filename}
                   </h4>
                   <p className="text-[11px] text-slate-400 line-clamp-2 mt-1">
-                    {paper.summary || "Empirical electrochemistry and performance"}
+                    {paper.summary || "No summary yet"}
                   </p>
                 </div>
               </div>
@@ -190,7 +181,7 @@ export default function ResearchHubPage() {
               {project?.title || "Comparative Paper Synthesis"}
             </h3>
             <p className="text-xs text-slate-400 font-mono mt-0.5">
-              100% On-Device Snapdragon Processing • Zero Cloud API Costs
+              {project ? `${project.citations_count ?? project.papers?.length ?? ""} sources • generated locally` : "Run a comparison to see results"}
             </p>
           </div>
 
@@ -255,9 +246,9 @@ export default function ResearchHubPage() {
             {/* Common Themes & Synergies Tags */}
             <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 flex flex-wrap items-center gap-2">
               <span className="text-xs font-mono uppercase text-slate-400 font-bold mr-2">
-                Common Synergies Identified:
+                Common Themes:
               </span>
-              {["On-Device Hexagon NPU", "Solid-Solid Interfacial Transport", "Organic Acid Closed-Loop", "Low Carbon Footprint"].map((theme, i) => (
+              {(project?.common_themes || []).map((theme: string, i: number) => (
                 <span
                   key={i}
                   className="px-2.5 py-1 rounded-lg text-xs font-mono bg-cyan-500/10 text-cyan-300 border border-cyan-500/20"
@@ -274,7 +265,7 @@ export default function ResearchHubPage() {
           <div className="space-y-4">
             <div className="flex items-center justify-between pb-2">
               <span className="text-xs font-mono text-slate-400 uppercase">
-                Generated Markdown Draft • Ready for Citation Export
+                Markdown draft • check facts against the sources before using
               </span>
               <button
                 onClick={handleCopyReview}
@@ -294,8 +285,8 @@ export default function ResearchHubPage() {
               </button>
             </div>
 
-            <div className="p-5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs sm:text-sm text-slate-300 leading-relaxed font-sans whitespace-pre-wrap">
-              {project?.literature_review}
+            <div className="p-5 rounded-xl bg-slate-950/80 border border-slate-800">
+              {project?.literature_review ? <Markdown text={project.literature_review} /> : <p className="text-xs text-slate-500">No review yet.</p>}
             </div>
           </div>
         )}

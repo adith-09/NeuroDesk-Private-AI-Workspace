@@ -105,6 +105,88 @@ def chunk_text(text: str, chunk_size: int = 500, overlap: int = 50) -> List[Dict
     return chunks
 
 
+# ---------------------------------------------------------------------------
+# Semantic vector index (real RAG)
+#
+# 1. Split text into ~250-word chunks.
+# 2. Ask the local embedding model to turn each chunk into a vector.
+# 3. Store vectors in SQLite (table `chunks`).
+# 4. At question time, embed the question and rank chunks by cosine similarity.
+# ---------------------------------------------------------------------------
+
+def index_text(owner_type: str, owner_id: str, text: str, chunk_size: int = 250, overlap: int = 40) -> int:
+    """(Re)build the vector index for one document or memory. Returns number of chunks."""
+    import numpy as np
+    import llm
+    from database import get_connection
+
+    pieces = [c["text"] for c in chunk_text(text, chunk_size=chunk_size, overlap=overlap) if c["text"].strip()]
+    if not pieces:
+        return 0
+    # nomic-embed-text expects a task prefix for best quality
+    vectors = llm.embed([f"search_document: {p}" for p in pieces])
+    model = llm.embed_model()
+
+    conn = get_connection()
+    conn.execute("DELETE FROM chunks WHERE owner_type = ? AND owner_id = ?", (owner_type, owner_id))
+    conn.executemany(
+        "INSERT INTO chunks (owner_type, owner_id, chunk_index, text, embed_model, vector) VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (owner_type, owner_id, i, p, model, np.asarray(v, dtype=np.float32).tobytes())
+            for i, (p, v) in enumerate(zip(pieces, vectors))
+        ],
+    )
+    conn.commit()
+    conn.close()
+    return len(pieces)
+
+
+def is_indexed(owner_type: str, owner_id: str) -> bool:
+    import llm
+    from database import get_connection
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT COUNT(*) FROM chunks WHERE owner_type = ? AND owner_id = ? AND embed_model = ?",
+        (owner_type, owner_id, llm.embed_model()),
+    ).fetchone()
+    conn.close()
+    return row[0] > 0
+
+
+def semantic_search(query: str, owner_type: str, owner_ids: Optional[List[str]] = None,
+                    top_k: int = 5) -> List[Dict[str, Any]]:
+    """Return the top_k chunks most similar in meaning to `query`."""
+    import numpy as np
+    import llm
+    from database import get_connection
+
+    conn = get_connection()
+    sql = "SELECT owner_id, chunk_index, text, vector FROM chunks WHERE owner_type = ? AND embed_model = ?"
+    params: list = [owner_type, llm.embed_model()]
+    if owner_ids:
+        sql += f" AND owner_id IN ({','.join('?' * len(owner_ids))})"
+        params += owner_ids
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    if not rows:
+        return []
+
+    q = np.asarray(llm.embed([f"search_query: {query}"])[0], dtype=np.float32)
+    mat = np.stack([np.frombuffer(r["vector"], dtype=np.float32) for r in rows])
+    # cosine similarity = dot product of unit vectors
+    sims = (mat @ q) / (np.linalg.norm(mat, axis=1) * np.linalg.norm(q) + 1e-8)
+    order = np.argsort(-sims)[:top_k]
+    return [
+        {
+            "owner_id": rows[i]["owner_id"],
+            "chunk_index": rows[i]["chunk_index"],
+            "text": rows[i]["text"],
+            "score": round(float(sims[i]), 4),
+        }
+        for i in order
+    ]
+
+
 def search_chunks(query: str, chunks: List[Dict[str, Any]], top_k: int = 3) -> List[Dict[str, Any]]:
     """Lightweight local BM25/keyword scoring for instant on-device retrieval."""
     query_terms = set(re.findall(r'\w+', query.lower()))

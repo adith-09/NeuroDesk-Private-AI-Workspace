@@ -17,6 +17,7 @@ import {
   ZoomOut,
   RotateCcw
 } from "lucide-react";
+import { API_BASE } from "@/lib/api";
 
 interface GraphNode {
   id: string;
@@ -39,6 +40,60 @@ interface GraphLink {
   strength: number;
 }
 
+/**
+ * Force-directed layout (a small version of what d3-force does):
+ *  - every pair of nodes pushes apart (like charged particles),
+ *  - every link pulls its two nodes together (like a spring),
+ *  - a weak pull toward the centre keeps the graph on screen.
+ * We run 300 steps up front, so related documents/topics end up clustered.
+ * A seeded random start makes the picture identical on every render.
+ */
+function layoutGraph(input: GraphNode[], links: GraphLink[], width: number, height: number) {
+  let seed = 42;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const nodes = input.map((n, i) => {
+    const angle = (i / Math.max(1, input.length)) * 2 * Math.PI;
+    const r = Math.min(width, height) * 0.3;
+    return { ...n, x: width / 2 + Math.cos(angle) * r + (rand() - 0.5) * 30, y: height / 2 + Math.sin(angle) * r + (rand() - 0.5) * 30, vx: 0, vy: 0 };
+  });
+  const index = new Map(nodes.map((n, i) => [n.id, i]));
+  const k = Math.sqrt((width * height) / Math.max(1, nodes.length)) * 0.6; // ideal edge length
+
+  for (let step = 0; step < 300; step++) {
+    const cooling = 1 - step / 300;
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        let dx = a.x - b.x, dy = a.y - b.y;
+        const d2 = Math.max(dx * dx + dy * dy, 25);
+        const f = (k * k) / d2;
+        dx *= f; dy *= f;
+        a.vx += dx; a.vy += dy; b.vx -= dx; b.vy -= dy;
+      }
+    }
+    for (const l of links) {
+      const ai = index.get(l.source), bi = index.get(l.target);
+      if (ai === undefined || bi === undefined) continue;
+      const a = nodes[ai], b = nodes[bi];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+      const f = ((d - k) / d) * 0.1 * (l.strength || 0.5);
+      a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+    }
+    for (const n of nodes) {
+      n.vx += (width / 2 - n.x) * 0.01;
+      n.vy += (height / 2 - n.y) * 0.01;
+      const speed = Math.sqrt(n.vx * n.vx + n.vy * n.vy);
+      const max = 20 * cooling + 0.5;
+      if (speed > max) { n.vx = (n.vx / speed) * max; n.vy = (n.vy / speed) * max; }
+      n.x = Math.min(width - 40, Math.max(40, n.x + n.vx));
+      n.y = Math.min(height - 40, Math.max(40, n.y + n.vy));
+      n.vx *= 0.5; n.vy *= 0.5;
+    }
+  }
+  return nodes;
+}
+
 export default function KnowledgeGraphPage() {
   const [graphData, setGraphData] = useState<{ nodes: GraphNode[]; links: GraphLink[] }>({ nodes: [], links: [] });
   const [selectedGroup, setSelectedGroup] = useState<string>("all");
@@ -50,7 +105,7 @@ export default function KnowledgeGraphPage() {
   // Fetch graph data from backend
   const fetchGraph = async (group: string = "all") => {
     try {
-      const url = group === "all" ? "http://127.0.0.1:8000/api/graph" : `http://127.0.0.1:8000/api/graph?group=${group}`;
+      const url = group === "all" ? `${API_BASE}/api/graph` : `${API_BASE}/api/graph?group=${encodeURIComponent(group)}`;
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
@@ -78,18 +133,7 @@ export default function KnowledgeGraphPage() {
     let width = canvas.width;
     let height = canvas.height;
 
-    // Initialize node positions in a circle/spread if not set
-    const nodes = graphData.nodes.map((node, i) => {
-      const angle = (i / graphData.nodes.length) * 2 * Math.PI;
-      const radius = Math.min(width, height) * 0.35;
-      return {
-        ...node,
-        x: node.x || width / 2 + Math.cos(angle) * radius + (Math.random() - 0.5) * 40,
-        y: node.y || height / 2 + Math.sin(angle) * radius + (Math.random() - 0.5) * 40,
-        vx: 0,
-        vy: 0,
-      };
-    });
+    const nodes = layoutGraph(graphData.nodes, graphData.links, width, height);
 
     let animationFrameId: number = 0;
 
@@ -235,7 +279,8 @@ export default function KnowledgeGraphPage() {
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Visual relationship network linking Snapdragon hardware architectures, research papers, core electrochemistry concepts, and code modules.
+            Built from your data: documents link to the topics the local model extracted from them, memories link to the
+            topics and documents they mention. Documents sharing a topic end up near each other.
           </p>
         </div>
 

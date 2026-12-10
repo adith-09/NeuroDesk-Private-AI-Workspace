@@ -36,6 +36,7 @@ type LedgerEntry = {
   scope: string[];
   evidence: string[];
   created_at: string;
+  result?: string | null;
 };
 
 type MissionData = {
@@ -127,7 +128,7 @@ export default function MissionControlPage() {
 
       {notice && (
         <div className="flex items-start gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-100">
-          <CircleCheck className="w-5 h-5 shrink-0 text-cyan-300" /> {notice}
+          <CircleCheck className="w-5 h-5 shrink-0 text-cyan-300" /> <span className="whitespace-pre-wrap">{notice}</span>
         </div>
       )}
 
@@ -189,7 +190,7 @@ export default function MissionControlPage() {
           <div className="mt-4 space-y-2">
             {data.history.slice(0, 5).map((entry) => (
               <div key={entry.id} className="flex items-center justify-between gap-4 rounded-xl bg-slate-950/50 border border-slate-800/70 px-4 py-3">
-                <div className="min-w-0"><p className="text-sm text-slate-200 truncate">{entry.title}</p><p className="text-xs text-slate-500">{entry.evidence.join(" · ")}</p></div>
+                <div className="min-w-0"><p className="text-sm text-slate-200 truncate">{entry.title}</p><p className="text-xs text-slate-500">{entry.evidence.join(" · ")}</p>{entry.result && <p className="text-xs text-slate-400 mt-1 whitespace-pre-wrap">{entry.result}</p>}</div>
                 <span className={`shrink-0 text-xs font-mono px-2.5 py-1 rounded-full ${entry.status === "completed" ? "bg-emerald-500/15 text-emerald-300" : "bg-cyan-500/15 text-cyan-300"}`}>{entry.status}</span>
               </div>
             ))}

@@ -1,308 +1,235 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { 
-  Settings, 
-  Cpu, 
-  ShieldCheck, 
-  Zap, 
-  HardDrive, 
-  Sliders, 
-  RotateCcw, 
-  Check, 
-  CheckCircle2, 
-  Lock, 
-  Activity, 
-  SlidersHorizontal 
-} from "lucide-react";
+import { Cpu, ShieldCheck, RotateCcw, Check, CheckCircle2, AlertTriangle, Database, Bot, Loader2, RefreshCw, Terminal } from "lucide-react";
+import { apiGet, apiPost } from "@/lib/api";
+import type { Telemetry } from "@/components/NpuStatusCard";
+
+interface SettingsResponse {
+  settings: Record<string, string>;
+  installed_models: { name: string; size_gb: number; parameter_size: string; quantization: string; family: string }[];
+  ai_online: boolean;
+  ai_error: string | null;
+}
 
 export default function SettingsPage() {
-  const [accelerator, setAccelerator] = useState("Qualcomm Hexagon NPU (DirectML / QNN)");
-  const [quantization, setQuantization] = useState("INT4 (QNN Optimized)");
-  const [powerProfile, setPowerProfile] = useState("Balanced (Performance & Thermal Optimal)");
-  const [activeModel, setActiveModel] = useState("Llama-3.2-3B-Instruct (INT4 QNN)");
-  const [privacyVault, setPrivacyVault] = useState(true);
-  const [contextSensitivity, setContextSensitivity] = useState("High");
-  const [savedSuccess, setSavedSuccess] = useState(false);
-  const [resetSuccess, setResetSuccess] = useState(false);
+  const [data, setData] = useState<SettingsResponse | null>(null);
+  const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
+  const [aiStatus, setAiStatus] = useState<any>(null);
+  const [chatModel, setChatModel] = useState("");
+  const [embedModel, setEmbedModel] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    try {
+      const [s, t, a] = await Promise.all([
+        apiGet<SettingsResponse>("/api/settings"),
+        apiGet<Telemetry>("/api/telemetry"),
+        apiGet("/api/ai/status"),
+      ]);
+      setData(s);
+      setTelemetry(t);
+      setAiStatus(a);
+      setChatModel(s.settings.ollama_chat_model);
+      setEmbedModel(s.settings.ollama_embed_model);
+    } catch (e: any) {
+      setError(`Backend not reachable: ${e.message}`);
+    }
+  };
 
   useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const res = await fetch("http://127.0.0.1:8000/api/settings");
-        if (res.ok) {
-          const data = await res.json();
-          if (data.accelerator) setAccelerator(data.accelerator);
-          if (data.npu_power_profile) setPowerProfile(data.npu_power_profile);
-          if (data.active_model) setActiveModel(data.active_model);
-        }
-      } catch (e) {
-        console.error(e);
-      }
-    };
-    fetchSettings();
+    load();
   }, []);
 
-  const handleSaveSettings = async () => {
+  // While the background analysis job runs, refresh its progress every 3 s.
+  useEffect(() => {
+    if (!aiStatus?.background_job?.running) return;
+    const id = setTimeout(async () => setAiStatus(await apiGet("/api/ai/status")), 3000);
+    return () => clearTimeout(id);
+  }, [aiStatus]);
+
+  const save = async () => {
+    setError("");
     try {
-      await fetch("http://127.0.0.1:8000/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          settings: {
-            accelerator,
-            quantization,
-            npu_power_profile: powerProfile,
-            active_model: activeModel,
-            privacy_vault: privacyVault ? "Enforced" : "Standard",
-            context_engine_sensitivity: contextSensitivity
-          }
-        }),
-      });
-      setSavedSuccess(true);
-      setTimeout(() => setSavedSuccess(false), 2000);
-    } catch (e) {
-      console.error(e);
+      await apiPost("/api/settings", { settings: { ollama_chat_model: chatModel, ollama_embed_model: embedModel } });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+      load();
+    } catch (e: any) {
+      setError(e.message);
     }
   };
 
-  const handleResetDemoData = async () => {
-    try {
-      await fetch("http://127.0.0.1:8000/api/seed", { method: "POST" });
-      setResetSuccess(true);
-      setTimeout(() => setResetSuccess(false), 2500);
-    } catch (e) {
-      console.error(e);
-    }
+  const resetDemo = async () => {
+    if (!confirm("Replace all documents, memories and projects with the sample data?")) return;
+    await apiPost("/api/seed");
+    setResetDone(true);
+    setTimeout(() => setResetDone(false), 2500);
+    load();
   };
+
+  const processPending = async () => {
+    await apiPost("/api/ai/process-pending");
+    setTimeout(load, 500);
+  };
+
+  const models = data?.installed_models || [];
+  const embedCandidates = models.filter((m) => /embed|bert|minilm|bge|e5/i.test(m.name + m.family));
+  const chatCandidates = models.filter((m) => !embedCandidates.includes(m));
+  const hw = telemetry?.hardware;
+  const job = aiStatus?.background_job;
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-12">
-      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-extrabold text-white tracking-tight">
-              Hardware & Workspace Settings
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
-              Snapdragon NPU Control Center
-            </span>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Configure Qualcomm Hexagon NPU execution providers, quantization modes, thermal profiles, and local privacy vaults.
-          </p>
+          <h1 className="text-2xl font-extrabold text-white tracking-tight">Settings</h1>
+          <p className="text-xs text-slate-400 mt-1">Choose which local models NeuroDesk uses and manage your data.</p>
         </div>
-
         <button
-          onClick={handleSaveSettings}
+          onClick={save}
           className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-xs sm:text-sm transition-all shadow-lg shadow-cyan-600/25 cursor-pointer"
         >
-          {savedSuccess ? (
-            <>
-              <Check className="w-4 h-4 text-white" />
-              <span>Settings Saved</span>
-            </>
-          ) : (
-            <span>Apply Hardware Settings</span>
-          )}
+          {saved ? <><Check className="w-4 h-4" /> Saved</> : "Save Settings"}
         </button>
       </div>
 
-      {/* 1. Snapdragon NPU Acceleration Studio */}
+      {error && <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">{error}</div>}
+
+      {/* AI engine */}
       <div className="glass-panel p-6 rounded-2xl border border-slate-800/80 space-y-5">
-        <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
-          <div className="p-2 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30">
-            <Cpu className="w-5 h-5" />
+        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"><Bot className="w-5 h-5" /></div>
+            <div>
+              <h3 className="font-bold text-sm text-slate-100 font-mono">Local AI Engine (Ollama {aiStatus?.version || ""})</h3>
+              <p className="text-xs text-slate-400">{aiStatus?.url}</p>
+            </div>
           </div>
-          <div>
-            <h3 className="font-bold text-sm text-slate-100 font-mono">
-              Qualcomm Hexagon NPU Acceleration
-            </h3>
-            <p className="text-xs text-slate-400">Target inference runtime and hardware offloading provider</p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-mono uppercase text-slate-400 mb-1.5">
-              Primary Hardware Accelerator
-            </label>
-            <select
-              value={accelerator}
-              onChange={(e) => setAccelerator(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-cyan-500"
-            >
-              <option value="Qualcomm Hexagon NPU (DirectML / QNN)">
-                Qualcomm Hexagon NPU (DirectML / QNN) - 45 TOPS [Recommended]
-              </option>
-              <option value="Qualcomm Adreno GPU (DirectML)">
-                Qualcomm Adreno GPU (DirectML Accelerated)
-              </option>
-              <option value="Snapdragon Oryon CPU (ARM64 SIMD)">
-                Snapdragon Oryon CPU (12 Cores ARM NEON Fallback)
-              </option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-mono uppercase text-slate-400 mb-1.5">
-              Quantization Precision Mode
-            </label>
-            <select
-              value={quantization}
-              onChange={(e) => setQuantization(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-cyan-500"
-            >
-              <option value="INT4 (QNN Optimized)">
-                INT4 Symmetric (QNN Optimized - Peak Speed & 3.8x Battery Savings)
-              </option>
-              <option value="FP16 (DirectML)">
-                FP16 Floating Point (High Mathematical Precision)
-              </option>
-              <option value="INT8 (Hybrid)">
-                INT8 Quantized (Balanced Research Modeling)
-              </option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-mono uppercase text-slate-400 mb-1.5">
-              Power & Thermal Profile
-            </label>
-            <select
-              value={powerProfile}
-              onChange={(e) => setPowerProfile(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-cyan-500"
-            >
-              <option value="Balanced (Performance & Thermal Optimal)">
-                Balanced: 2.75W Draw (Optimal All-Day Efficiency)
-              </option>
-              <option value="Maximum Performance">
-                High Performance: Full 45 TOPS (Active Cooling)
-              </option>
-              <option value="Ultra-Power Saver">
-                Ultra-Power Saver: 1.5W Draw (Emergency Battery Extension)
-              </option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-mono uppercase text-slate-400 mb-1.5">
-              Active On-Device Model
-            </label>
-            <select
-              value={activeModel}
-              onChange={(e) => setActiveModel(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-cyan-500"
-            >
-              <option value="Llama-3.2-3B-Instruct (INT4 QNN)">
-                Llama-3.2-3B-Instruct (INT4 QNN) - Active
-              </option>
-              <option value="Phi-3.5-mini-instruct (INT4 DirectML)">
-                Phi-3.5-mini-instruct (INT4 DirectML)
-              </option>
-              <option value="BGE-micro-v2 (ARM64 Vector Embeddings)">
-                BGE-micro-v2 (Vector Embeddings Engine)
-              </option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Privacy & Air-Gap Vault */}
-      <div className="glass-panel p-6 rounded-2xl border border-slate-800/80 space-y-4">
-        <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
-          <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="font-bold text-sm text-slate-100 font-mono">
-              Privacy & Air-Gap Data Vault
-            </h3>
-            <p className="text-xs text-slate-400">Strict local storage and zero cloud egress enforcement</p>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between">
-          <div>
-            <h4 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-emerald-400" />
-              Air-Gapped Local Inference Engine
-            </h4>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Prevents any document chunks, prompt tokens, or context snapshots from leaving this HP PC.
-            </p>
-          </div>
-          <span className="px-3 py-1 rounded-full text-xs font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-            Enforced (100% On-Device)
-          </span>
-        </div>
-      </div>
-
-      {/* 3. Context Engine Preferences */}
-      <div className="glass-panel p-6 rounded-2xl border border-slate-800/80 space-y-4">
-        <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
-          <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-            <SlidersHorizontal className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="font-bold text-sm text-slate-100 font-mono">
-              Context Engine Sensitivity
-            </h3>
-            <p className="text-xs text-slate-400">Controls how proactively suggestions appear as you switch apps</p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {["High", "Medium", "Quiet"].map((level) => (
-            <button
-              key={level}
-              onClick={() => setContextSensitivity(level)}
-              className={`p-3 rounded-xl border text-xs text-left transition-all cursor-pointer ${
-                contextSensitivity === level
-                  ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-200 font-semibold"
-                  : "bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700"
-              }`}
-            >
-              <div className="font-bold mb-1">{level} Sensitivity</div>
-              <p className="text-[11px] text-slate-400 font-normal">
-                {level === "High"
-                  ? "Immediate proactive triggers on 2+ document shifts"
-                  : level === "Medium"
-                  ? "Emits suggestions on explicit focus changes"
-                  : "Only updates badge without drawer alerts"}
-              </p>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 4. Database Reset / Factory Demo Seed */}
-      <div className="glass-panel p-6 rounded-2xl border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h4 className="text-xs font-semibold text-slate-200 font-mono flex items-center gap-1.5">
-            <RotateCcw className="w-4 h-4 text-cyan-400" />
-            Reset Sample Dataset
-          </h4>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Re-seeds clean initial data (solid-state battery papers, active context items, coding sessions, and AWS memory).
-          </p>
-        </div>
-
-        <button
-          onClick={handleResetDemoData}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
-        >
-          {resetSuccess ? (
-            <>
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="text-emerald-300">Data Re-seeded!</span>
-            </>
-          ) : (
-            <span>Reload Sample Demo State</span>
+          {data && (
+            <span className={`text-xs font-mono px-2.5 py-1 rounded-lg border flex items-center gap-1.5 ${
+              data.ai_online ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" : "bg-rose-500/15 text-rose-300 border-rose-500/30"
+            }`}>
+              {data.ai_online ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+              {data.ai_online ? "Online" : "Offline"}
+            </span>
           )}
-        </button>
+        </div>
+
+        {data && !data.ai_online && (
+          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 space-y-2">
+            <p>{data.ai_error}</p>
+            <p className="font-mono text-cyan-300">Start it: open the Ollama app, or run <b>ollama serve</b> in a terminal.</p>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-300 block">Chat / reasoning model</label>
+            <select
+              value={chatModel}
+              onChange={(e) => setChatModel(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 font-mono"
+            >
+              {!chatCandidates.find((m) => m.name === chatModel) && <option value={chatModel}>{chatModel} (not installed)</option>}
+              {chatCandidates.map((m) => (
+                <option key={m.name} value={m.name}>{m.name} · {m.parameter_size} · {m.quantization} · {m.size_gb} GB</option>
+              ))}
+            </select>
+            <p className="text-[11px] text-slate-500">Writes summaries, notes, quizzes, reviews and answers.</p>
+          </div>
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-300 block">Embedding model (semantic search)</label>
+            <select
+              value={embedModel}
+              onChange={(e) => setEmbedModel(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 font-mono"
+            >
+              {!embedCandidates.find((m) => m.name === embedModel || m.name === `${embedModel}:latest`) && <option value={embedModel}>{embedModel}</option>}
+              {embedCandidates.map((m) => (
+                <option key={m.name} value={m.name.replace(/:latest$/, "")}>{m.name} · {m.parameter_size} · {m.size_gb} GB</option>
+              ))}
+            </select>
+            <p className="text-[11px] text-slate-500">Changing this re-indexes documents on the next search.</p>
+          </div>
+        </div>
+
+        <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-400 space-y-1.5">
+          <p className="font-semibold text-slate-300 flex items-center gap-1.5"><Terminal className="w-3.5 h-3.5" /> Add more models</p>
+          <p>Run in a terminal, then reload this page:</p>
+          <pre className="font-mono text-cyan-300">ollama pull qwen2.5:3b      # strong small all-rounder{"\n"}ollama pull llama3.1:8b     # smarter, needs ~5 GB, slower{"\n"}ollama pull phi4-mini       # Microsoft, good at reasoning</pre>
+        </div>
+      </div>
+
+      {/* Background processing */}
+      <div className="glass-panel p-6 rounded-2xl border border-slate-800/80 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-bold text-sm text-slate-100 font-mono flex items-center gap-2"><RefreshCw className="w-4 h-4 text-cyan-400" /> Background analysis</h3>
+          <button onClick={processPending} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer">
+            Analyse pending documents
+          </button>
+        </div>
+        <p className="text-xs text-slate-400">
+          {job?.running ? (
+            <span className="flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Analysing {job.current} ({job.done}/{job.total})…</span>
+          ) : job?.total ? (
+            `Last run analysed ${job.done} of ${job.total} documents.`
+          ) : (
+            "All documents are analysed."
+          )}
+          {job?.error && <span className="block text-amber-300 mt-1">Note: {job.error}</span>}
+        </p>
+        {aiStatus?.usage && (
+          <p className="text-[11px] font-mono text-slate-500">
+            Lifetime: {aiStatus.usage.total_calls} AI runs · {aiStatus.usage.total_output_tokens.toLocaleString()} tokens generated ·{" "}
+            {aiStatus.usage.total_compute_seconds}s of compute
+          </p>
+        )}
+      </div>
+
+      {/* Hardware */}
+      {hw && (
+        <div className="glass-panel p-6 rounded-2xl border border-slate-800/80 space-y-4">
+          <h3 className="font-bold text-sm text-slate-100 font-mono flex items-center gap-2"><Cpu className="w-4 h-4 text-rose-400" /> This PC</h3>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs font-mono">
+            {[
+              ["CPU", hw.cpu_name],
+              ["Architecture", hw.architecture],
+              ["Threads", hw.logical_cores],
+              ["RAM", `${hw.ram_total_gb} GB`],
+              ["GPU", hw.gpu_name || "none detected"],
+              ["GPU memory", hw.gpu_vram_gb ? `${hw.gpu_vram_gb} GB` : "–"],
+              ["NPU", hw.npu || "none (needs Snapdragon / Core Ultra)"],
+              ["Model runs on", telemetry?.ai.processor || "loads on first request"],
+            ].map(([k, v]) => (
+              <div key={k as string} className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
+                <span className="text-[10px] text-slate-500 uppercase block">{k}</span>
+                <span className="text-slate-200">{v}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Privacy + data */}
+      <div className="glass-panel p-6 rounded-2xl border border-slate-800/80 space-y-4">
+        <h3 className="font-bold text-sm text-slate-100 font-mono flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-400" /> Privacy & data</h3>
+        <ul className="text-xs text-slate-400 space-y-1.5 list-disc pl-5">
+          <li>Documents, vectors, memories and history live in <span className="font-mono text-slate-300">backend/neurodesk.db</span> (SQLite) and <span className="font-mono text-slate-300">backend/uploads/</span>.</li>
+          <li>The model is served by Ollama on 127.0.0.1. NeuroDesk makes no requests to the internet.</li>
+          <li>The API only accepts browser requests from this UI (CORS restricted to localhost:3000).</li>
+        </ul>
+        <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+          <span className="text-xs text-slate-400 flex items-center gap-1.5"><Database className="w-3.5 h-3.5" /> Reset to sample data</span>
+          <button
+            onClick={resetDemo}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-xs text-slate-200 cursor-pointer"
+          >
+            {resetDone ? <><Check className="w-3.5 h-3.5 text-emerald-400" /> Reset done</> : <><RotateCcw className="w-3.5 h-3.5" /> Reset</>}
+          </button>
+        </div>
       </div>
     </div>
   );

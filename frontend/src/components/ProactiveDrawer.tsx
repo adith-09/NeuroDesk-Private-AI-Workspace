@@ -146,7 +146,7 @@ export default function ProactiveDrawer({
           <div className="p-4 border-t border-slate-800/80 bg-slate-900/40 text-center">
             <p className="text-[11px] text-slate-400 flex items-center justify-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              Sensed via Snapdragon Context Engine (Local Only)
+              Computed locally from your workspace context
             </p>
           </div>
         </div>

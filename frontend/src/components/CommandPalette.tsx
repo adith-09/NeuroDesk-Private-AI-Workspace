@@ -88,7 +88,7 @@ export default function CommandPalette({
     },
     {
       id: 'benchmark',
-      title: 'Run Live NPU vs Cloud Benchmark',
+      title: 'Benchmark the Local AI',
       category: 'Hardware Telemetry',
       icon: Cpu,
       run: () => { onClose(); onOpenBenchmark(); }

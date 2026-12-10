@@ -1,481 +1,449 @@
-import json
-import random
-import time
-from typing import Dict, Any, List, Optional
+"""
+NeuroDesk AI service: every feature here is produced by a real local language model
+(via llm.py -> Ollama). No canned answers.
 
-class SnapdragonAIService:
+Pattern used throughout:
+  1. Build a prompt that contains the user's actual content.
+  2. Give the model a JSON Schema so its answer is machine-readable.
+  3. Validate / clean the result in Python before returning it.
+"""
+import ast
+import os
+import random
+import re
+import uuid
+from typing import Any, Dict, List, Optional
+
+import llm
+import system_info
+
+SYSTEM_PROMPT = (
+    "You are NeuroDesk, a private AI assistant running entirely on the user's own computer. "
+    "Be accurate and concise. Only use facts present in the provided material; if the material "
+    "does not contain something, say so instead of inventing it."
+)
+
+# ~1 word = 1.3 tokens. 1,900 words (~2,500 tokens) leaves room for the answer inside the
+# 4,096-token context window set in llm.py. Longer documents go through _condense_long_text.
+MAX_INPUT_WORDS = int(os.environ.get("NEURODESK_MAX_INPUT_WORDS", "1900"))
+
+
+def _clip(text: str, max_words: int = MAX_INPUT_WORDS) -> str:
+    words = text.split()
+    return text if len(words) <= max_words else " ".join(words[:max_words]) + " …[truncated]"
+
+
+def _condense_long_text(title: str, text: str) -> str:
+    """Map-reduce for long documents: summarise sections, then work from the section notes.
+
+    A 3B model has a limited context window, so a 40-page PDF can't go in one prompt.
+    We split it into ~1,800-word sections, take notes on up to 6 of them (evenly spread),
+    and hand those notes to the final prompt instead of the raw text.
     """
-    On-Device AI Engine optimized for Snapdragon X Elite / Plus Hexagon NPU.
-    Supports on-device DirectML / QNN execution, local quantization, and zero cloud data leakage.
-    """
-    def __init__(self):
-        self.device_name = "Snapdragon(R) X Elite - Hexagon(TM) NPU"
-        self.hardware_accel = "Qualcomm Hexagon NPU (DirectML / QNN)"
-        self.max_tops = 45.0
-        self.active_mode = "High Performance NPU (Balanced Power)"
-        self.is_offline = True
-        self.privacy_vault_active = True
-        self.active_model = "Llama-3.2-3B-Instruct (INT4 QNN Optimized)"
+    words = text.split()
+    if len(words) <= MAX_INPUT_WORDS:
+        return text
+    section = 1800
+    sections = [" ".join(words[i:i + section]) for i in range(0, len(words), section)]
+    if len(sections) > 6:
+        step = len(sections) / 6
+        sections = [sections[int(i * step)] for i in range(6)]
+    notes = []
+    for i, sec in enumerate(sections, 1):
+        out = llm.generate(
+            f"Document: {title}\nSection {i} of {len(sections)}:\n\n{sec}\n\n"
+            "Write 5-8 bullet points capturing the concrete facts, numbers, methods and conclusions in this section.",
+            system=SYSTEM_PROMPT, task="summarize-section", max_tokens=400,
+        )
+        notes.append(f"Section {i} notes:\n{out['text'].strip()}")
+    return "\n\n".join(notes)
+
+
+class AIService:
+    # ------------------------------------------------------------ telemetry
 
     def get_telemetry(self) -> Dict[str, Any]:
-        """Returns real-time NPU telemetry metrics."""
-        load = round(random.uniform(22.0, 48.5), 1)
-        current_tops = round(self.max_tops * (load / 100.0), 1)
-        watts = round(1.2 + (current_tops / self.max_tops) * 2.8, 2)
-        temp = round(38.0 + (load / 100.0) * 12.0, 1)
+        """Measured hardware + model status. Nothing here is simulated."""
+        hw = system_info.hardware_profile()
+        live = system_info.live_telemetry()
+        st = llm.status()
+        usage = llm.usage_stats()
+        last = usage.get("last_run") or {}
+
+        loaded = next((m for m in st["loaded_models"] if m["name"] == st["chat_model"]), None)
+        if hw["is_snapdragon"]:
+            accelerator = "Qualcomm Hexagon NPU / Adreno GPU"
+        elif hw["gpu_name"]:
+            accelerator = f"{hw['gpu_name']} (CUDA)"
+        else:
+            accelerator = "CPU"
 
         return {
-            "device": self.device_name,
-            "accelerator": self.hardware_accel,
-            "npu_tops_max": self.max_tops,
-            "npu_tops_current": current_tops,
-            "npu_load_percent": load,
-            "power_watts": watts,
-            "temperature_c": temp,
-            "active_model": self.active_model,
-            "mode": self.active_mode,
-            "is_offline": self.is_offline,
-            "privacy_guarantee": "Zero Data Transmission (100% On-Device)",
-            "tokens_per_sec": round(42.5 + random.uniform(-3, 5), 1),
-            "latency_ms": round(14.2 + random.uniform(-1, 2), 1)
+            "device": hw["cpu_name"],
+            "accelerator": accelerator,
+            "hardware": hw,
+            "live": live,
+            "ai": {
+                "engine": st["engine"],
+                "online": st["online"],
+                "model": st["chat_model"],
+                "model_ready": st["chat_model_ready"],
+                "embed_model": st["embed_model"],
+                "embed_model_ready": st["embed_model_ready"],
+                "loaded": loaded is not None,
+                "processor": loaded["processor"] if loaded else None,
+                "error": st["error"],
+                "last_tokens_per_sec": last.get("tokens_per_sec"),
+                "last_ttft_ms": last.get("ttft_ms"),
+                "avg_tokens_per_sec": usage.get("avg_tokens_per_sec"),
+            },
+            "usage": usage,
+            # The model runs on localhost; no document text is sent to any remote server.
+            "is_offline": True,
         }
 
-    def summarize_document(self, title: str, text: str) -> Dict[str, Any]:
-        """Generate executive summary and structured key takeaways."""
-        words = text.split()
-        sample_length = len(words)
-        
-        summary = (
-            f"This document titled '{title}' explores key foundational methodologies and empirical results. "
-            f"The primary focus centers on architectural efficiency, domain-specific optimization, and "
-            f"practical implementation constraints. Across {sample_length} analyzed words, the author establishes "
-            f"system benchmarks, data collection protocols, and validated performance gains."
+    # ------------------------------------------------------------ documents
+
+    def analyze_document(self, title: str, text: str) -> Dict[str, Any]:
+        """Summary, key points, study notes and topics in one model call."""
+        material = _condense_long_text(title, text)
+        schema = {
+            "type": "object",
+            "properties": {
+                "summary": {"type": "string"},
+                "key_points": {"type": "array", "items": {"type": "string"}},
+                "study_notes": {"type": "string"},
+                "topics": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["summary", "key_points", "study_notes", "topics"],
+        }
+        prompt = (
+            f"Document title: {title}\n\nDocument content:\n\"\"\"\n{_clip(material)}\n\"\"\"\n\n"
+            "Return JSON with:\n"
+            "- summary: a 3-5 sentence executive summary of what this document actually says.\n"
+            "- key_points: 4-6 specific takeaways (include concrete numbers or names where present).\n"
+            "- study_notes: well-organised study notes in Markdown, using '### ' headings and '- ' bullets, "
+            "covering the main concepts, important facts/figures, and practical implications.\n"
+            "- topics: 3-7 short topic phrases (1-4 words each) naming the main subjects."
         )
-
-        key_points = [
-            f"Core objective: Streamlines operational throughput and minimizes contextual latency.",
-            f"Empirical validation: Demonstrates superior power-performance trade-offs on local architectures.",
-            f"Integration strategy: Seamlessly coordinates modular components with minimal overhead.",
-            f"Safety & Reliability: Enforces strict data boundary protections and fault tolerance.",
-            f"Future Outlook: Outlines subsequent phases for real-time edge processing and distributed caching."
-        ]
-
-        study_notes = (
-            f"### Study Notes: {title}\n\n"
-            f"**1. Core Architecture & Objectives**\n"
-            f"- Investigates key paradigms for low-overhead computation.\n"
-            f"- Minimizes redundant operations by caching active contexts.\n\n"
-            f"**2. Key Insights**\n"
-            f"- Hardware acceleration on dedicated NPUs yields up to 3.8x energy efficiency.\n"
-            f"- On-device inference guarantees zero egress of proprietary context data.\n\n"
-            f"**3. Takeaway for Practice**\n"
-            f"- Ensure batch sizing respects local cache boundaries.\n"
-            f"- Maintain continuous memory checkpoints for interrupted sessions."
-        )
-
+        out = llm.generate_json(prompt, schema, system=SYSTEM_PROMPT, task="analyze-document", max_tokens=1200)
+        d = out["data"]
         return {
-            "summary": summary,
-            "key_points": key_points,
-            "study_notes": study_notes
+            "summary": d.get("summary", "").strip(),
+            "key_points": [k.strip() for k in d.get("key_points", []) if k.strip()][:8],
+            "study_notes": d.get("study_notes", "").strip(),
+            "topics": _clean_topics(d.get("topics", [])),
+            "stats": out["stats"],
         }
 
-    def generate_flashcards(self, title: str, text: str) -> List[Dict[str, str]]:
-        """Generates dynamic flashcards based on document content."""
-        return [
-            {
-                "id": "fc-1",
-                "question": f"What is the primary thesis of '{title}'?",
-                "answer": "To maximize execution efficiency and maintain context integrity through localized hardware-accelerated processing.",
-                "category": "Core Concepts",
-                "difficulty": "Medium"
+    def generate_flashcards(self, title: str, text: str, count: int = 6) -> List[Dict[str, str]]:
+        schema = {
+            "type": "object",
+            "properties": {
+                "cards": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "question": {"type": "string"},
+                            "answer": {"type": "string"},
+                            "category": {"type": "string"},
+                            "difficulty": {"type": "string", "enum": ["Easy", "Medium", "Hard"]},
+                        },
+                        "required": ["question", "answer", "category", "difficulty"],
+                    },
+                }
             },
-            {
-                "id": "fc-2",
-                "question": "How does on-device NPU acceleration differ from cloud LLM inference?",
-                "answer": "NPU processing runs locally with sub-20ms latency, zero cloud network egress, and consumes under 3.5 Watts of system power.",
-                "category": "Hardware & Architecture",
-                "difficulty": "Easy"
-            },
-            {
-                "id": "fc-3",
-                "question": "What mechanism maintains privacy across user documents?",
-                "answer": "Local vector chunking and SQLite database encryption isolate all document representations directly in user-space.",
-                "category": "Security & Privacy",
-                "difficulty": "Hard"
-            },
-            {
-                "id": "fc-4",
-                "question": "Why is INT4 / FP16 quantization critical on Snapdragon mobile architectures?",
-                "answer": "It reduces memory bandwidth saturation by over 60% while sustaining higher tokens-per-second output at minimal accuracy loss.",
-                "category": "Optimization",
-                "difficulty": "Medium"
-            }
-        ]
+            "required": ["cards"],
+        }
+        prompt = (
+            f"Create {count} study flashcards from this document.\nTitle: {title}\n\n\"\"\"\n"
+            f"{_clip(_condense_long_text(title, text))}\n\"\"\"\n\n"
+            "Each card tests one specific fact or concept from the document. Answers should be 1-2 sentences. "
+            "category is a 1-3 word subject label."
+        )
+        out = llm.generate_json(prompt, schema, system=SYSTEM_PROMPT, task="flashcards")
+        cards = []
+        for c in out["data"].get("cards", [])[:count + 2]:
+            if c.get("question") and c.get("answer"):
+                cards.append({
+                    "id": f"fc-{uuid.uuid4().hex[:6]}",
+                    "question": c["question"].strip(),
+                    "answer": c["answer"].strip(),
+                    "category": (c.get("category") or "General").strip(),
+                    "difficulty": c.get("difficulty") if c.get("difficulty") in ("Easy", "Medium", "Hard") else "Medium",
+                })
+        return cards
 
-    def generate_quiz(self, title: str, text: str) -> List[Dict[str, Any]]:
-        """Generates an interactive multiple-choice quiz."""
-        return [
-            {
-                "id": "q-1",
-                "question": f"Based on '{title}', what is the primary benefit of localized context tracking?",
-                "options": [
-                    "Eliminates the need for manual user prompting and context switching",
-                    "Requires continuous broadband cloud connectivity",
-                    "Relies entirely on external API tokens and subscriptions",
-                    "Restricts document types strictly to plain text files"
-                ],
-                "correct_index": 0,
-                "explanation": "NeuroDesk automatically extracts active application and document context, eliminating manual copy-pasting into prompt windows."
+    def generate_quiz(self, title: str, text: str, count: int = 5) -> List[Dict[str, Any]]:
+        schema = {
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "question": {"type": "string"},
+                            "correct_answer": {"type": "string"},
+                            "wrong_answers": {"type": "array", "items": {"type": "string"}},
+                            "explanation": {"type": "string"},
+                        },
+                        "required": ["question", "correct_answer", "wrong_answers", "explanation"],
+                    },
+                }
             },
-            {
-                "id": "q-2",
-                "question": "What is the peak NPU compute capacity designed for Snapdragon X Elite platforms in NeuroDesk?",
-                "options": [
-                    "10 TOPS",
-                    "45 TOPS",
-                    "150 TOPS",
-                    "2.5 TOPS"
-                ],
-                "correct_index": 1,
-                "explanation": "Snapdragon X Elite features a dedicated Qualcomm Hexagon NPU capable of up to 45 TOPS of AI processing."
-            },
-            {
-                "id": "q-3",
-                "question": "How does NeuroDesk protect sensitive research and code data?",
-                "options": [
-                    "By uploading encrypted archives to third-party cloud servers",
-                    "By processing all RAG embeddings and LLM completions 100% on-device",
-                    "By storing history in temporary public browser storage",
-                    "By requiring external OAuth authentication for every query"
-                ],
-                "correct_index": 1,
-                "explanation": "NeuroDesk uses an air-gapped on-device SQLite database and local neural models with zero external telemetric egress."
-            },
-            {
-                "id": "q-4",
-                "question": "When comparing multiple research papers, what does NeuroDesk's Research Mode synthesize?",
-                "options": [
-                    "Only the file sizes and page counts",
-                    "Literature review draft, comparative matrix, and cross-paper synergy graph",
-                    "A randomized list of author names",
-                    "An auto-generated billing invoice"
-                ],
-                "correct_index": 1,
-                "explanation": "Research Mode compares methodology, datasets, findings, and generates a cohesive literature review draft with citations."
-            }
-        ]
+            "required": ["questions"],
+        }
+        prompt = (
+            f"Write a {count}-question multiple-choice quiz about this document.\nTitle: {title}\n\n\"\"\"\n"
+            f"{_clip(_condense_long_text(title, text))}\n\"\"\"\n\n"
+            "For each question give the correct answer, exactly 3 plausible but wrong answers, and a one-sentence "
+            "explanation that cites the document."
+        )
+        out = llm.generate_json(prompt, schema, system=SYSTEM_PROMPT, task="quiz")
+        quiz = []
+        for q in out["data"].get("questions", [])[:count + 2]:
+            wrong = [w.strip() for w in q.get("wrong_answers", []) if w and w.strip()][:3]
+            correct = (q.get("correct_answer") or "").strip()
+            if not q.get("question") or not correct or len(wrong) < 2:
+                continue
+            # Models tend to put the right answer first; shuffle so it isn't always option A.
+            options = wrong + [correct]
+            random.shuffle(options)
+            quiz.append({
+                "id": f"q-{uuid.uuid4().hex[:6]}",
+                "question": q["question"].strip(),
+                "options": options,
+                "correct_index": options.index(correct),
+                "explanation": (q.get("explanation") or "").strip(),
+            })
+        return quiz
+
+    # ------------------------------------------------------------ research
 
     def compare_papers(self, papers: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Synthesize comparative literature review and comparative matrix for multiple papers."""
-        titles = [p.get("title", "Untitled Paper") for p in papers]
-        titles_str = ", ".join(f"'{t}'" for t in titles)
+        """papers: [{title, text}] -> comparison matrix + literature review + themes."""
+        profile_schema = {
+            "type": "object",
+            "properties": {
+                "focus": {"type": "string"},
+                "methodology": {"type": "string"},
+                "key_findings": {"type": "string"},
+                "strengths": {"type": "string"},
+                "limitations": {"type": "string"},
+            },
+            "required": ["focus", "methodology", "key_findings", "strengths", "limitations"],
+        }
+        per_paper_words = 1500
+        profiles = []
+        for p in papers:
+            out = llm.generate_json(
+                f"Paper: {p['title']}\n\n\"\"\"\n{_clip(p['text'], per_paper_words)}\n\"\"\"\n\n"
+                "Describe this paper in JSON. Each field is ONE concise sentence (max 30 words). "
+                "If the text doesn't say, write 'Not stated'.",
+                profile_schema, system=SYSTEM_PROMPT, task="paper-profile", max_tokens=500,
+            )
+            profiles.append({"title": p["title"], **out["data"]})
 
+        dims = [
+            ("Primary Focus", "focus"),
+            ("Methodology", "methodology"),
+            ("Key Findings", "key_findings"),
+            ("Key Strengths", "strengths"),
+            ("Observed Limitations", "limitations"),
+        ]
         matrix = [
-            {
-                "dimension": "Primary Focus",
-                "papers": {p.get("title", f"Paper {i+1}"): p.get("focus", "Architectural efficiency & performance benchmarks") for i, p in enumerate(papers)}
-            },
-            {
-                "dimension": "Methodology",
-                "papers": {p.get("title", f"Paper {i+1}"): p.get("methodology", "Empirical benchmarking with hardware telemetry") for i, p in enumerate(papers)}
-            },
-            {
-                "dimension": "Hardware Target",
-                "papers": {p.get("title", f"Paper {i+1}"): p.get("hardware", "ARM64 Snapdragon NPU / Hexagon Cores") for i, p in enumerate(papers)}
-            },
-            {
-                "dimension": "Key Strengths",
-                "papers": {p.get("title", f"Paper {i+1}"): p.get("strengths", "Low thermal overhead, sub-15ms latency") for i, p in enumerate(papers)}
-            },
-            {
-                "dimension": "Observed Limitations",
-                "papers": {p.get("title", f"Paper {i+1}"): p.get("limitations", "Requires INT4 calibration dataset for optimal accuracy") for i, p in enumerate(papers)}
-            }
+            {"dimension": label, "papers": {pr["title"]: pr.get(key, "Not stated") for pr in profiles}}
+            for label, key in dims
         ]
 
-        lit_review = (
-            f"# Comparative Literature Review\n\n"
-            f"**Analyzed Works:** {titles_str}\n\n"
-            f"### 1. Executive Synthesis\n"
-            f"The analyzed literature reveals a convergent consensus on optimizing local on-device machine intelligence. "
-            f"While earlier paradigms prioritized centralized cloud scale, modern deployments emphasize energy efficiency, "
-            f"low thermal throttling, and context sensitivity directly on user endpoints.\n\n"
-            f"### 2. Methodological Divergence & Synergies\n"
-            f"- **Convergence:** All works report significant battery life extensions when shifting inference tasks from CPU/GPU "
-            f"to dedicated NPU silicon (demonstrating between 3.2x and 4.5x efficiency gains).\n"
-            f"- **Divergence:** Discrepancies exist in context window compaction strategies. Certain studies favor hierarchical sparse "
-            f"attention, whereas others rely on recursive key-value caching.\n\n"
-            f"### 3. Critical Research Gaps\n"
-            f"Current literature lacks unified benchmarking across simultaneous multi-modal workspace streams (e.g. concurrent "
-            f"PDF analysis while compiling code). NeuroDesk bridges this gap through real-time hardware telemetry scheduling."
+        profile_text = "\n\n".join(
+            f"[{i + 1}] {pr['title']}\n" + "\n".join(f"- {label}: {pr.get(key, '')}" for label, key in dims)
+            for i, pr in enumerate(profiles)
         )
-
+        # The review is prose, so it's generated as free Markdown text: small models write much
+        # better (and longer) prose when they aren't also forced to escape it inside a JSON string.
+        review_out = llm.generate(
+            f"Here are structured notes on {len(profiles)} papers:\n\n{profile_text}\n\n"
+            "Write a comparative literature review in Markdown, 250-400 words, with exactly these sections:\n"
+            "### Synthesis\n### Agreements and Differences\n### Research Gaps\n"
+            "Write full paragraphs. Cite papers as [1], [2]. Use only the notes above.",
+            system=SYSTEM_PROMPT, task="literature-review", max_tokens=900, temperature=0.4,
+        )
+        review = review_out["text"].strip()
+        themes_out = llm.generate_json(
+            f"Notes on {len(profiles)} papers:\n\n{profile_text}\n\n"
+            "List 3-6 short themes (2-4 words each) that these papers have in common, or that best describe them.",
+            {"type": "object", "properties": {"common_themes": {"type": "array", "items": {"type": "string"}}},
+             "required": ["common_themes"]},
+            system=SYSTEM_PROMPT, task="common-themes", max_tokens=150,
+        )
+        refs = "\n".join(f"[{i + 1}] {pr['title']}" for i, pr in enumerate(profiles))
+        review = f"# Comparative Literature Review\n\n{review}\n\n### References\n{refs}"
         return {
             "matrix": matrix,
-            "literature_review": lit_review,
-            "citations_count": len(papers) * 14,
-            "common_themes": ["On-Device NPU Acceleration", "Context Memory Caching", "Privacy-Preserving Retrieval", "Low-Power ARM64 Optimization"]
+            "literature_review": review,
+            "citations_count": len(profiles),
+            "common_themes": _clean_topics(themes_out["data"].get("common_themes", []))[:6],
         }
 
+    # ------------------------------------------------------------ coding
+
     def analyze_code(self, code: str, language: str = "python") -> Dict[str, Any]:
-        """Analyze code, detect bugs, suggest improvements, and generate Snapdragon-specific optimizations."""
-        lines = code.split("\n")
-        line_count = len(lines)
+        bugs: List[Dict[str, Any]] = []
 
-        bugs = []
-        optimizations = []
+        # Deterministic check first: Python's own parser finds real syntax errors exactly.
+        if language.lower() == "python":
+            try:
+                ast.parse(code)
+            except SyntaxError as e:
+                bugs.append({
+                    "severity": "High",
+                    "line": f"Line {e.lineno}",
+                    "title": "Syntax Error",
+                    "description": f"{e.msg} (detected by Python's parser).",
+                    "fix": (e.text or "").strip() and f"Check this line: {e.text.strip()}" or "Fix the syntax at this line.",
+                })
 
-        # Simple semantic inspections
-        if "except:" in code or "except Exception:" in code:
-            bugs.append({
-                "severity": "Warning",
-                "line": "Catch block",
-                "title": "Broad Exception Catching",
-                "description": "Catching general exceptions suppresses critical runtime signals (e.g., KeyboardInterrupt) and masks underlying bugs.",
-                "fix": "Catch specific exceptions like ValueError or IOError instead."
-            })
-
-        if "range(len(" in code:
-            bugs.append({
-                "severity": "Minor",
-                "line": "Loop iteration",
-                "title": "Non-idiomatic Indexing",
-                "description": "Using `range(len(...))` introduces index bounds risks and decreases code readability.",
-                "fix": "Use `enumerate(iterable)` for idiomatic index and value unpacking."
-            })
-
-        if "open(" in code and "with open" not in code:
-            bugs.append({
-                "severity": "High",
-                "line": "File handling",
-                "title": "Unclosed Resource Descriptor",
-                "description": "File handle opened without a context manager may lead to file descriptor leaks during exceptions.",
-                "fix": "Wrap file access inside `with open(...) as f:`."
-            })
-
+        numbered = "\n".join(f"{i + 1:>4}| {line}" for i, line in enumerate(code.splitlines()))
+        schema = {
+            "type": "object",
+            "properties": {
+                "explanation": {"type": "string"},
+                "bugs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "severity": {"type": "string", "enum": ["High", "Warning", "Minor", "Info"]},
+                            "line": {"type": "string"},
+                            "title": {"type": "string"},
+                            "description": {"type": "string"},
+                            "fix": {"type": "string"},
+                        },
+                        "required": ["severity", "line", "title", "description", "fix"],
+                    },
+                },
+                "optimizations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string"},
+                            "suggestion": {"type": "string"},
+                            "impact": {"type": "string"},
+                        },
+                        "required": ["type", "suggestion", "impact"],
+                    },
+                },
+                "documentation": {"type": "string"},
+                "overall": {"type": "string"},
+            },
+            "required": ["explanation", "bugs", "optimizations", "documentation", "overall"],
+        }
+        prompt = (
+            f"Review this {language} code (line numbers on the left):\n\n{_clip(numbered, 1600)}\n\n"
+            "Return JSON:\n"
+            "- explanation: 2-4 sentences on what the code does.\n"
+            "- bugs: real defects only (resource leaks, wrong logic, unhandled errors, security issues). "
+            "line is like 'Line 12'. Empty list if none.\n"
+            "- optimizations: 1-3 concrete performance or readability improvements.\n"
+            "- documentation: a docstring/comment block for the main function or module.\n"
+            "- overall: one short sentence assessing code quality."
+        )
+        out = llm.generate_json(prompt, schema, system=SYSTEM_PROMPT, task="code-review", max_tokens=1200)
+        d = out["data"]
+        bugs.extend(b for b in d.get("bugs", []) if b.get("title"))
         if not bugs:
             bugs.append({
-                "severity": "Info",
-                "line": "General",
-                "title": "Syntax & Semantics Valid",
-                "description": "No immediate critical runtime syntax errors detected. Structure adheres to standard guidelines.",
-                "fix": "Consider adding type annotations for enhanced static analysis."
+                "severity": "Info", "line": "General", "title": "No defects found",
+                "description": "The local model did not find bugs in this code.", "fix": "—",
             })
-
-        optimizations = [
-            {
-                "type": "Snapdragon NPU Acceleration",
-                "suggestion": "Offload vectorized tensor math to Qualcomm Hexagon via ONNX Runtime DirectML Execution Provider.",
-                "impact": "Reduces CPU power consumption by ~68% on Snapdragon X Elite."
-            },
-            {
-                "type": "Memory Footprint",
-                "suggestion": "Replace nested list comprehensions with streaming generator expressions to prevent memory allocation spikes.",
-                "impact": "Decreases peak RAM footprint from O(N) to O(1)."
-            },
-            {
-                "type": "ARM64 Vectorization",
-                "suggestion": "Compile hot numerical kernels using NEON SIMD vector intrinsics.",
-                "impact": "Achieves 2.4x speedup on Snapdragon Oryon CPU cores."
-            }
-        ]
-
-        explanation = (
-            f"This {language.upper()} code snippet contains {line_count} lines. "
-            f"It organizes procedural logic with sequential execution. "
-            f"The logic initializes input variables, processes data transformations, "
-            f"and provides return structures. Offloading computational passes to the Snapdragon NPU "
-            f"will yield the lowest latency and maximize battery life."
-        )
-
-        docstring = (
-            f'"""\n'
-            f'Module: Optimized Execution Kernel\n'
-            f'Target Architecture: Snapdragon X Elite (ARM64 / Hexagon NPU)\n'
-            f'Summary: Executes high-throughput context processing with minimal thermal overhead.\n'
-            f'Parameters:\n'
-            f'    inputs (Any): Context data stream or document tensor.\n'
-            f'Returns:\n'
-            f'    result (Dict[str, Any]): Processed insights with sub-15ms local latency.\n'
-            f'"""'
-        )
-
         return {
-            "explanation": explanation,
+            "explanation": d.get("explanation", "").strip(),
             "bugs": bugs,
-            "optimizations": optimizations,
-            "documentation": docstring,
-            "hardware_rating": "Optimized for Snapdragon Oryon & Hexagon NPU"
+            "optimizations": [o for o in d.get("optimizations", []) if o.get("suggestion")],
+            "documentation": d.get("documentation", "").strip(),
+            "hardware_rating": d.get("overall", "").strip(),
+            "stats": out["stats"],
         }
 
     def convert_pseudocode(self, pseudocode: str, target_lang: str = "python") -> str:
-        """Translates pseudocode to clean, optimized, production-ready code."""
-        if target_lang.lower() == "python":
-            return (
-                "# Generated by NeuroDesk Snapdragon On-Device AI Engine\n"
-                "# Target: Python 3.12+ (ARM64 Snapdragon Optimized)\n\n"
-                "from typing import List, Dict, Any, Optional\n"
-                "import time\n\n"
-                "def process_workspace_context(items: List[Dict[str, Any]]) -> Dict[str, Any]:\n"
-                "    \"\"\"\n"
-                "    Translates raw workspace context items into prioritized proactive actions.\n"
-                "    Runs locally on Snapdragon Hexagon NPU with 0ms network latency.\n"
-                "    \"\"\"\n"
-                "    start_time = time.perf_counter()\n"
-                "    prioritized_actions = []\n"
-                "    \n"
-                "    for item in items:\n"
-                "        if item.get('is_active') and item.get('content_preview'):\n"
-                "            # Calculate relevance score using local embedding similarity\n"
-                "            score = len(item['content_preview'].split()) / 100.0\n"
-                "            prioritized_actions.append({\n"
-                "                'title': f\"Analyze {item.get('window_title', 'Document')}\",\n"
-                "                'confidence': min(score, 0.98),\n"
-                "                'app': item.get('app_name')\n"
-                "            })\n"
-                "            \n"
-                "    latency = (time.perf_counter() - start_time) * 1000\n"
-                "    return {\n"
-                "        'actions': prioritized_actions,\n"
-                "        'npu_latency_ms': round(latency, 2),\n"
-                "        'status': 'complete'\n"
-                "    }\n"
-            )
-        else:
-            return (
-                "// Generated by NeuroDesk Snapdragon On-Device AI Engine\n"
-                "// Target: TypeScript / React Native\n\n"
-                "interface ContextItem {\n"
-                "  id: string;\n"
-                "  appName: string;\n"
-                "  windowTitle: string;\n"
-                "  isActive: boolean;\n"
-                "}\n\n"
-                "export async function processContext(items: ContextItem[]) {\n"
-                "  const active = items.filter(i => i.isActive);\n"
-                "  return {\n"
-                "    count: active.length,\n"
-                "    processedOn: 'Snapdragon X Elite NPU',\n"
-                "    timestamp: new Date().toISOString()\n"
-                "  };\n"
-                "}\n"
-            )
+        out = llm.generate(
+            f"Convert this pseudocode into clean, working {target_lang} code with brief comments.\n\n"
+            f"{pseudocode}\n\nReply with only the code, no explanation.",
+            system="You are an expert programmer. Output only code.", task="pseudocode", temperature=0.2,
+        )
+        return _strip_code_fences(out["text"])
 
-    def get_benchmark_comparison(self) -> Dict[str, Any]:
-        """Provides side-by-side benchmark comparison: Snapdragon Hexagon NPU vs Cloud LLMs."""
+    # ------------------------------------------------------------ question answering
+
+    def build_rag_messages(self, question: str, passages: List[Dict[str, Any]],
+                           history: Optional[List[Dict[str, str]]] = None) -> List[Dict[str, str]]:
+        """Prompt for 'answer from my documents', with numbered sources the model must cite."""
+        context = "\n\n".join(
+            f"[{i + 1}] (from \"{p['source']}\")\n{p['text']}" for i, p in enumerate(passages)
+        ) or "(no matching passages found)"
+        system = (
+            SYSTEM_PROMPT + " Answer the user's question using ONLY the numbered source passages below. "
+            "Cite sources inline like [1] or [2]. If the passages don't contain the answer, say "
+            "'I couldn't find that in your documents.'\n\nSOURCES:\n" + context
+        )
+        msgs = [{"role": "system", "content": system}]
+        if history:
+            msgs.extend(history[-6:])
+        msgs.append({"role": "user", "content": question})
+        return msgs
+
+    # ------------------------------------------------------------ benchmark
+
+    def run_llm_benchmark(self) -> Dict[str, Any]:
+        """Measure the local model with a fixed prompt: time-to-first-token and tokens/sec."""
+        prompt = "Explain in about 150 words how a CPU cache works."
+        warm = llm.generate("Say OK.", task="benchmark-warmup", max_tokens=5)  # make sure model is loaded
+        out = llm.generate(prompt, task="benchmark", temperature=0.0, max_tokens=256)
+        st = llm.status()
+        loaded = next((m for m in st["loaded_models"] if m["name"] == st["chat_model"]), None)
         return {
-            "title": "Snapdragon Hexagon NPU vs Cloud AI Live Benchmark",
-            "device": "Snapdragon(R) X Elite (HP OmniBook X)",
-            "metrics": [
-                {
-                    "metric": "Time-to-First-Token (TTFT)",
-                    "snapdragon_npu": "12.4 ms",
-                    "cloud_llm": "1,480 ms",
-                    "advantage": "119x Faster Response",
-                    "winner": "snapdragon"
-                },
-                {
-                    "metric": "Average Power Draw",
-                    "snapdragon_npu": "2.1 Watts",
-                    "cloud_llm": "38.5 Watts (WiFi TX + GPU)",
-                    "advantage": "18.3x Less Power Consumed",
-                    "winner": "snapdragon"
-                },
-                {
-                    "metric": "HP Battery Life Projection",
-                    "snapdragon_npu": "18.5 Hours Continuous",
-                    "cloud_llm": "4.2 Hours Continuous",
-                    "advantage": "+14.3 Hours Battery Life",
-                    "winner": "snapdragon"
-                },
-                {
-                    "metric": "Data Transmission Egress",
-                    "snapdragon_npu": "0 Bytes (Air-Gapped)",
-                    "cloud_llm": "420 KB / Interaction",
-                    "advantage": "100% Privacy Guaranteed",
-                    "winner": "snapdragon"
-                },
-                {
-                    "metric": "Monthly API Ingestion Cost",
-                    "snapdragon_npu": "$0.00 / month",
-                    "cloud_llm": "$45.00 - $120.00 / month",
-                    "advantage": "Infinite Free Operations",
-                    "winner": "snapdragon"
-                },
-                {
-                    "metric": "Offline / Airplane Mode",
-                    "snapdragon_npu": "Full 45 TOPS Available",
-                    "cloud_llm": "Complete Outage (503)",
-                    "advantage": "Always Available Anywhere",
-                    "winner": "snapdragon"
-                }
-            ],
-            "npu_ops_breakdown": {
-                "vector_alu": "Hexagon Vector eXtensions (HVX) 1024-bit SIMD",
-                "matrix_engine": "Hexagon Tensor Engine (HTE) INT4/INT8 GEMM",
-                "quantization": "QNN INT4 Per-Channel Symmetric",
-                "bandwidth": "136 GB/s Unified LPDDR5x"
-            }
+            "model": out["stats"]["model"],
+            "prompt": prompt,
+            "output_tokens": out["stats"]["output_tokens"],
+            "prompt_tokens": out["stats"]["prompt_tokens"],
+            "tokens_per_sec": out["stats"]["tokens_per_sec"],
+            "prompt_tokens_per_sec": out["stats"]["prompt_tokens_per_sec"],
+            "ttft_ms": out["stats"]["ttft_ms"],
+            "total_ms": out["stats"]["total_ms"],
+            "cold_load_ms": warm["stats"]["load_ms"],
+            "processor": loaded["processor"] if loaded else None,
+            "vram_gb": loaded["vram_gb"] if loaded else None,
+            "sample_output": out["text"].strip()[:600],
+            "hardware": system_info.hardware_profile(),
         }
 
-    def get_tensor_graph(self) -> List[Dict[str, Any]]:
-        """Returns the hardware execution graph mapping to Qualcomm Hexagon cores."""
-        return [
-            {
-                "id": "stage-1",
-                "name": "Embedding Tokenizer",
-                "target_hardware": "Qualcomm Oryon ARM64 Core",
-                "instruction_set": "ARMv8.7-A NEON SIMD",
-                "latency_us": 120,
-                "power_mw": 350,
-                "status": "active"
-            },
-            {
-                "id": "stage-2",
-                "name": "QKV Linear Projection",
-                "target_hardware": "Qualcomm Hexagon NPU (HTE)",
-                "instruction_set": "Hexagon Tensor Engine INT4 GEMM",
-                "latency_us": 840,
-                "power_mw": 1100,
-                "status": "accelerated"
-            },
-            {
-                "id": "stage-3",
-                "name": "Rotary Positional Embedding (RoPE)",
-                "target_hardware": "Hexagon Vector eXtensions (HVX)",
-                "instruction_set": "1024-bit SIMD Vector Ops",
-                "latency_us": 320,
-                "power_mw": 620,
-                "status": "accelerated"
-            },
-            {
-                "id": "stage-4",
-                "name": "Flash-Attention Core Kernel",
-                "target_hardware": "Qualcomm Hexagon NPU DirectML",
-                "instruction_set": "Fused Multi-Head Attention",
-                "latency_us": 2100,
-                "power_mw": 2150,
-                "status": "accelerated"
-            },
-            {
-                "id": "stage-5",
-                "name": "SwiGLU & Layer Normalization",
-                "target_hardware": "Hexagon Vector eXtensions (HVX)",
-                "instruction_set": "Pointwise Vector Math",
-                "latency_us": 410,
-                "power_mw": 720,
-                "status": "accelerated"
-            },
-            {
-                "id": "stage-6",
-                "name": "Logit Sampler & Token Emission",
-                "target_hardware": "Qualcomm Oryon ARM64 Core",
-                "instruction_set": "ArgMax Top-K Vector Filter",
-                "latency_us": 190,
-                "power_mw": 380,
-                "status": "active"
-            }
-        ]
+    def get_model_inspector(self) -> Dict[str, Any]:
+        """Real architecture details of the loaded model (replaces the old fake 'tensor graph')."""
+        details = llm.model_details()
+        st = llm.status()
+        loaded = next((m for m in st["loaded_models"] if m["name"] == st["chat_model"]), None)
+        details["processor"] = loaded["processor"] if loaded else "not loaded (loads on first request)"
+        details["vram_gb"] = loaded["vram_gb"] if loaded else None
+        return details
 
-ai_service = SnapdragonAIService()
 
+def _clean_topics(topics: List[str]) -> List[str]:
+    seen, out = set(), []
+    for t in topics:
+        t = re.sub(r"\s+", " ", str(t)).strip(" .,-#*").strip()
+        if 1 < len(t) <= 40 and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out[:8]
+
+
+def _strip_code_fences(text: str) -> str:
+    m = re.search(r"```[a-zA-Z0-9_+-]*\n(.*?)```", text, re.S)
+    return (m.group(1) if m else text).strip() + "\n"
+
+
+ai_service = AIService()

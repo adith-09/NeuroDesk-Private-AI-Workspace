@@ -144,8 +144,64 @@ def init_db():
     )
     """)
 
+    # 11. Every real LLM call, with the speed numbers Ollama measured.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS llm_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task TEXT NOT NULL,
+        model TEXT NOT NULL,
+        prompt_tokens INTEGER DEFAULT 0,
+        output_tokens INTEGER DEFAULT 0,
+        tokens_per_sec REAL DEFAULT 0,
+        ttft_ms REAL DEFAULT 0,
+        total_ms REAL DEFAULT 0,
+        created_at TEXT NOT NULL
+    )
+    """)
+
+    # 12. Vector index for semantic search (RAG). One row per text chunk.
+    #     owner_type is 'document' or 'memory'; vector is float32 bytes.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS chunks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_type TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        embed_model TEXT NOT NULL,
+        vector BLOB NOT NULL
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_owner ON chunks(owner_type, owner_id)")
+
+    # 13. Spaced-repetition state per flashcard (SuperMemo SM-2).
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS flashcard_reviews (
+        card_id TEXT PRIMARY KEY,
+        ease_factor REAL NOT NULL DEFAULT 2.5,
+        interval_days REAL NOT NULL DEFAULT 0,
+        repetitions INTEGER NOT NULL DEFAULT 0,
+        due_at TEXT,
+        last_grade TEXT,
+        updated_at TEXT
+    )
+    """)
+
+    # Migrations for databases created by older versions.
+    _add_column_if_missing(cursor, "documents", "study_notes", "TEXT")
+    _add_column_if_missing(cursor, "documents", "topics_json", "TEXT")
+    _add_column_if_missing(cursor, "documents", "ai_generated", "INTEGER DEFAULT 0")
+    _add_column_if_missing(cursor, "research_projects", "common_themes_json", "TEXT")
+    _add_column_if_missing(cursor, "action_ledger", "result", "TEXT")
+
     conn.commit()
     conn.close()
+
+
+def _add_column_if_missing(cursor, table: str, column: str, decl: str):
+    cols = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 if __name__ == "__main__":
     init_db()

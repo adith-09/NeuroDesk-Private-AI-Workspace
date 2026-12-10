@@ -17,6 +17,8 @@ def seed_sample_data():
     cursor.execute("DELETE FROM memories")
     cursor.execute("DELETE FROM npu_telemetry")
     cursor.execute("DELETE FROM settings")
+    cursor.execute("DELETE FROM chunks")
+    cursor.execute("DELETE FROM flashcard_reviews")
 
     # 1. Workspaces
     cursor.execute("""
@@ -304,13 +306,9 @@ def run_context_scoring(query_vector, document_matrices):
 
     # 9. Default settings
     settings_data = [
-        ('accelerator', 'Qualcomm Hexagon NPU (DirectML / QNN)'),
-        ('npu_power_profile', 'Balanced (Performance & Thermal Optimal)'),
-        ('active_model', 'Llama-3.2-3B-Instruct (INT4 QNN Optimized)'),
-        ('privacy_vault', 'Enforced - Zero Cloud Egress'),
+        ('ollama_chat_model', 'llama3.2:3b'),
+        ('ollama_embed_model', 'nomic-embed-text'),
         ('context_engine_sensitivity', 'High (Proactive Suggestions Enabled)'),
-        ('embedding_model', 'BGE-micro-v2 (On-Device ARM64 Vectorized)'),
-        ('battery_conservation_mode', 'Auto-throttle above 60°C')
     ]
     cursor.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", settings_data)
 

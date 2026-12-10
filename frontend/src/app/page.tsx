@@ -20,86 +20,45 @@ import {
   ExternalLink,
   Plus
 } from "lucide-react";
-import NpuStatusCard from "@/components/NpuStatusCard";
+import NpuStatusCard, { Telemetry } from "@/components/NpuStatusCard";
+import { apiGet } from "@/lib/api";
 import ScenarioPlayer from "@/components/ScenarioPlayer";
 
 export default function DashboardPage() {
   const [dashboardData, setDashboardData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
+  const [error, setError] = useState("");
 
   const fetchDashboard = async () => {
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/dashboard");
-      if (res.ok) {
-        const data = await res.json();
-        setDashboardData(data);
-      }
-    } catch (e) {
-      console.warn("Using offline fallback data:", e);
-    } finally {
-      setLoading(false);
+      const data = await apiGet("/api/dashboard");
+      setDashboardData(data);
+      setTelemetry(data.telemetry);
+      setError("");
+    } catch (e: any) {
+      setError(`Backend not reachable: ${e.message}. Start it with run_backend.bat.`);
     }
   };
 
   useEffect(() => {
     fetchDashboard();
+    // Live hardware numbers: poll the lightweight telemetry endpoint every 5 s.
+    const id = setInterval(async () => {
+      try {
+        setTelemetry(await apiGet<Telemetry>("/api/telemetry"));
+      } catch {
+        /* keep last value */
+      }
+    }, 5000);
+    return () => clearInterval(id);
   }, []);
 
-  const telemetry = dashboardData?.telemetry;
-  const workspace = dashboardData?.active_workspace || {
-    name: "Snapdragon CleanTech & Edge AI Workspace",
-    description: "On-device Snapdragon NPU acceleration, clean energy materials, and low-power software development."
-  };
-  const activeItems = dashboardData?.active_items || [
-    { id: "ctx-1", app_name: "Adobe Acrobat Reader", window_title: "Solid-State-Cathode-Dynamics-2026.pdf", document_type: "Research Paper" },
-    { id: "ctx-2", app_name: "Adobe Acrobat Reader", window_title: "Electrolyte-Interface-Stability-LLZO.pdf", document_type: "Research Paper" },
-    { id: "ctx-3", app_name: "Microsoft Word", window_title: "Battery-Recycling-Grant-Proposal-Draft_v2.docx", document_type: "Document Draft" },
-    { id: "ctx-4", app_name: "Visual Studio Code", window_title: "npu_tensor_pipeline.py", document_type: "Code" }
-  ];
-  const suggestions = dashboardData?.proactive_suggestions || [
-    {
-      id: "sug-1",
-      badge: "Research Mode",
-      priority: "high",
-      title: "You have opened 5 research papers on battery recycling. Would you like a comparison report?",
-      message: "NeuroDesk can synthesize a side-by-side comparative matrix, extract hydrometallurgical recovery metrics, and draft a literature review.",
-      action_label: "Generate Comparison Report",
-      action_route: "/research"
-    },
-    {
-      id: "sug-2",
-      badge: "Document Assistant",
-      priority: "medium",
-      title: "Your paper draft is missing citations",
-      message: "Detected 3 empirical claims regarding cathode degradation in 'Battery-Recycling-Grant-Proposal-Draft_v2.docx' without linked references.",
-      action_label: "Review Missing Citations",
-      action_route: "/documents"
-    },
-    {
-      id: "sug-3",
-      badge: "Snapdragon NPU",
-      priority: "medium",
-      title: "Vectorized Tensor Loop Detected in Active Code",
-      message: "Offloading the cosine scoring loop in 'npu_tensor_pipeline.py' to Qualcomm Hexagon NPU via DirectML reduces CPU power by ~68%.",
-      action_label: "Open Coding Assistant",
-      action_route: "/coding"
-    },
-    {
-      id: "sug-4",
-      badge: "Daily Digest",
-      priority: "low",
-      title: "A summary of today's work is ready",
-      message: "Processed 4 workspace sessions, analyzed 3 battery research papers, and resolved 1 cold-start bug on-device with zero cloud telemetry.",
-      action_label: "View AI Memory Timeline",
-      action_route: "/memory"
-    }
-  ];
-
-  const recentDocs = dashboardData?.recent_documents || [
-    { id: "doc-1", filename: "Solid-State-Cathode-Dynamics-2026.pdf", file_type: "pdf", upload_date: "2026-09-28" },
-    { id: "doc-2", filename: "Battery-Recycling-Hydrometallurgy.pdf", file_type: "pdf", upload_date: "2026-09-29" },
-    { id: "doc-3", filename: "Snapdragon-X-Elite-NPU-Whitepaper.pdf", file_type: "pdf", upload_date: "2026-09-30" }
-  ];
+  const workspace = dashboardData?.active_workspace || { name: "Loading workspace…", description: "" };
+  const activeItems = dashboardData?.active_items || [];
+  const suggestions = dashboardData?.proactive_suggestions || [];
+  const recentDocs = dashboardData?.recent_documents || [];
+  const productivity = dashboardData?.productivity;
+  const hw = telemetry?.hardware;
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
@@ -109,18 +68,20 @@ export default function DashboardPage() {
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 font-mono flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-rose-400" /> Snapdragon X Elite Powered
+                <Cpu className="w-3.5 h-3.5 text-rose-400" /> {hw?.cpu_name || "Detecting hardware…"}
               </span>
-              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
-                HP OmniBook / EliteBook AI PC
-              </span>
+              {hw?.gpu_name && (
+                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
+                  {hw.gpu_name}
+                </span>
+              )}
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
               Welcome back to <span className="text-gradient-cyan">NeuroDesk</span>
             </h1>
             <p className="text-sm text-slate-400 max-w-2xl leading-relaxed">
-              Your on-device context-aware AI workspace. Continuous ambient intelligence senses your active documents,
-              research papers, and code sessions, executing 100% on the Qualcomm Hexagon NPU with complete privacy.
+              Your private AI workspace. Documents, research, code and memories are analysed by a language model
+              running on this PC through Ollama. Nothing you load here is sent to a cloud service.
             </p>
           </div>
 
@@ -143,45 +104,15 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Interactive Hackathon Scenario Player (Live Persona Switcher) */}
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-mono">{error}</div>
+      )}
+
+      {/* Sample workspace switcher (demo personas) */}
       <ScenarioPlayer onScenarioApplied={fetchDashboard} />
 
       {/* 1. Hardware & NPU Telemetry Widget */}
       <NpuStatusCard telemetry={telemetry} />
-
-      {/* HP OmniBook AI PC Battery & Energy Projection Banner */}
-      <div className="glass-panel p-4 rounded-2xl border border-slate-800/80 bg-gradient-to-r from-slate-900/90 via-[#0a1020]/90 to-slate-900/90 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 shrink-0">
-            <Zap className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h4 className="text-xs sm:text-sm font-bold text-white font-mono">
-                HP OmniBook X 14 • Snapdragon Battery Longevity
-              </h4>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                +14.3 Hrs Gained
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              By offloading local RAG and LLM token generation to the Qualcomm Hexagon NPU, system power drops from 38.5W to 2.1W.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4 shrink-0 font-mono text-xs">
-          <div className="px-3 py-1.5 rounded-xl bg-slate-950/80 border border-emerald-500/40 text-emerald-300">
-            <span className="text-[10px] text-slate-400 block">NPU Active</span>
-            <span className="text-sm font-bold">18.5 Hours</span>
-          </div>
-          <div className="px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-800 text-slate-400">
-            <span className="text-[10px] text-slate-400 block">Cloud/CPU</span>
-            <span className="text-sm font-bold line-through">4.2 Hours</span>
-          </div>
-        </div>
-      </div>
-
 
       {/* 2. Main Two-Column Section: Active Workspace & Proactive AI Feed */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -215,7 +146,7 @@ export default function DashboardPage() {
                 </div>
 
                 <h3 className="font-semibold text-slate-100 text-sm leading-snug">
-                  "{sug.title}"
+                  {sug.title}
                 </h3>
 
                 <p className="text-xs text-slate-400 leading-relaxed">
@@ -225,7 +156,7 @@ export default function DashboardPage() {
                 <div className="pt-1 flex items-center justify-between">
                   <span className="text-[11px] text-slate-400 font-mono flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    Sensed locally on PC
+                    Computed locally
                   </span>
                   <Link
                     href={sug.action_route}
@@ -279,36 +210,36 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Productivity Metrics */}
+          {/* Usage metrics: all counted from the local database */}
           <div className="glass-panel p-5 rounded-2xl border border-slate-800/80 space-y-4">
             <div className="flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-emerald-400" />
-              <h3 className="font-bold text-sm text-slate-200">Snapdragon Efficiency Gains</h3>
+              <h3 className="font-bold text-sm text-slate-200">Local AI Usage</h3>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/60">
-                <span className="text-[11px] text-slate-400 font-mono block">Time Saved / Week</span>
-                <span className="text-xl font-bold text-cyan-300 font-mono">8.4 hrs</span>
-                <span className="text-[10px] text-slate-400 block mt-0.5">Automated context</span>
+                <span className="text-[11px] text-slate-400 font-mono block">Documents Indexed</span>
+                <span className="text-xl font-bold text-cyan-300 font-mono">{productivity?.documents_indexed ?? "–"}</span>
+                <span className="text-[10px] text-slate-400 block mt-0.5">{productivity?.vector_chunks ?? 0} searchable chunks</span>
               </div>
 
               <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/60">
-                <span className="text-[11px] text-slate-400 font-mono block">Context Shifts Prevented</span>
-                <span className="text-xl font-bold text-emerald-300 font-mono">47</span>
-                <span className="text-[10px] text-slate-400 block mt-0.5">Proactive synthesis</span>
+                <span className="text-[11px] text-slate-400 font-mono block">AI Runs</span>
+                <span className="text-xl font-bold text-emerald-300 font-mono">{productivity?.ai_calls ?? "–"}</span>
+                <span className="text-[10px] text-slate-400 block mt-0.5">avg {productivity?.avg_tokens_per_sec ?? "–"} tok/s</span>
               </div>
 
               <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/60">
                 <span className="text-[11px] text-slate-400 font-mono block">On-Device Tokens</span>
-                <span className="text-xl font-bold text-indigo-300 font-mono">142,580</span>
-                <span className="text-[10px] text-slate-400 block mt-0.5">Hexagon NPU local</span>
+                <span className="text-xl font-bold text-indigo-300 font-mono">{productivity?.on_device_tokens_generated?.toLocaleString() ?? "–"}</span>
+                <span className="text-[10px] text-slate-400 block mt-0.5">generated on this PC</span>
               </div>
 
               <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/60">
-                <span className="text-[11px] text-slate-400 font-mono block">Cloud Data Egress</span>
-                <span className="text-xl font-bold text-rose-300 font-mono">0 KB</span>
-                <span className="text-[10px] text-emerald-400 block mt-0.5">100% Private</span>
+                <span className="text-[11px] text-slate-400 font-mono block">Cloud Data Sent</span>
+                <span className="text-xl font-bold text-rose-300 font-mono">0 B</span>
+                <span className="text-[10px] text-emerald-400 block mt-0.5">model runs on localhost</span>
               </div>
             </div>
           </div>
@@ -374,7 +305,7 @@ export default function DashboardPage() {
                 Coding Assistant
               </h4>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Detect bugs, generate docstrings, and optimize code for Snapdragon ARM64 & Hexagon NPU.
+                Find bugs, get improvement ideas, generate docstrings, and run Python locally.
               </p>
             </div>
             <div className="mt-3 text-xs text-cyan-400 font-medium flex items-center gap-1">
@@ -394,7 +325,7 @@ export default function DashboardPage() {
                 AI Memory
               </h4>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Query past interactions: "What was the AWS issue I worked on last month?"
+                Search past questions and notes by meaning, not just keywords.
               </p>
             </div>
             <div className="mt-3 text-xs text-cyan-400 font-medium flex items-center gap-1">

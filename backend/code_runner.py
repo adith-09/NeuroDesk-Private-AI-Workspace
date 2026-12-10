@@ -58,35 +58,31 @@ def execute_user_code(code: str, timeout_sec: int = 5) -> Dict[str, Any]:
 
 def run_live_gemm_benchmark(matrix_size: int = 1024) -> Dict[str, Any]:
     """
-    Runs an actual live floating-point matrix multiplication benchmark
-    to measure real on-device computational throughput.
+    Real float32 matrix-multiply (GEMM) benchmark on this CPU via NumPy (which uses an
+    optimised BLAS library underneath). Runs 5 times and reports the best, because the
+    first run includes warm-up costs. GFLOPS = 2*N^3 floating-point ops / seconds.
     """
     import numpy as np
-    
-    start_init = time.perf_counter()
+
+    matrix_size = max(64, min(int(matrix_size), 4096))
     a = np.random.randn(matrix_size, matrix_size).astype(np.float32)
     b = np.random.randn(matrix_size, matrix_size).astype(np.float32)
-    init_time_ms = round((time.perf_counter() - start_init) * 1000, 2)
 
-    # Measure CPU matrix multiplication
-    start_gemm = time.perf_counter()
-    c = np.dot(a, b)
-    gemm_time_ms = round((time.perf_counter() - start_gemm) * 1000, 2)
+    times = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        np.dot(a, b)
+        times.append((time.perf_counter() - t0) * 1000)
 
-    # 2 * N^3 floating point operations
+    best_ms = min(times)
     flops = 2 * (matrix_size ** 3)
-    gflops = round((flops / (gemm_time_ms / 1000.0)) / 1e9, 2) if gemm_time_ms > 0 else 0
-
-    # Snapdragon Hexagon NPU estimation based on 45 TOPS peak
-    npu_sim_latency_ms = round(gemm_time_ms / 3.8, 2)
-    npu_gflops = round(gflops * 3.8, 2)
+    gflops = round(flops / (best_ms / 1000.0) / 1e9, 2) if best_ms > 0 else 0
 
     return {
         "matrix_size": f"{matrix_size} x {matrix_size}",
-        "cpu_duration_ms": gemm_time_ms,
+        "runs": len(times),
+        "cpu_duration_ms": round(best_ms, 2),
+        "cpu_median_ms": round(sorted(times)[len(times) // 2], 2),
         "cpu_gflops": gflops,
-        "npu_estimated_ms": npu_sim_latency_ms,
-        "npu_estimated_gflops": npu_gflops,
-        "speedup_factor": "3.8x faster on Qualcomm Hexagon NPU",
-        "power_efficiency": "68% lower power via DirectML GEMM operator"
+        "backend": "NumPy BLAS (CPU, float32)",
     }

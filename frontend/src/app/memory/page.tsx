@@ -13,8 +13,12 @@ import {
   RotateCcw, 
   Layers, 
   Cpu, 
-  Loader2 
+  Loader2,
+  Trash2,
+  Plus
 } from "lucide-react";
+import { apiGet, apiPost, apiDelete } from "@/lib/api";
+import Markdown from "@/components/Markdown";
 
 const PRESET_QUERIES = [
   "What was the AWS issue I worked on last month?",
@@ -27,21 +31,18 @@ export default function AIMemoryPage() {
   const [query, setQuery] = useState("");
   const [memoryData, setMemoryData] = useState<any>(null);
   const [isSearching, setIsSearching] = useState(false);
-  const [restoredId, setRestoredId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [showAdd, setShowAdd] = useState(false);
+  const [newNote, setNewNote] = useState({ query: "", answer: "", context_tag: "" });
 
   const handleSearch = async (searchTerm: string) => {
     setIsSearching(true);
+    setError("");
     try {
-      const url = searchTerm.trim()
-        ? `http://127.0.0.1:8000/api/memory?q=${encodeURIComponent(searchTerm)}`
-        : "http://127.0.0.1:8000/api/memory";
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        setMemoryData(data);
-      }
-    } catch (e) {
-      console.error(e);
+      const q = searchTerm.trim();
+      setMemoryData(await apiGet(q ? `/api/memory?q=${encodeURIComponent(q)}` : "/api/memory"));
+    } catch (e: any) {
+      setError(e.message);
     } finally {
       setIsSearching(false);
     }
@@ -56,9 +57,22 @@ export default function AIMemoryPage() {
     handleSearch(pQuery);
   };
 
-  const handleRestoreContext = (memId: string) => {
-    setRestoredId(memId);
-    setTimeout(() => setRestoredId(null), 2500);
+  const deleteMemory = async (id: string) => {
+    await apiDelete(`/api/memory/${id}`);
+    handleSearch(query);
+  };
+
+  const saveNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newNote.query.trim() || !newNote.answer.trim()) return;
+    try {
+      await apiPost("/api/memory", { ...newNote, context_tag: newNote.context_tag || "Note", category: "Manual Note" });
+      setNewNote({ query: "", answer: "", context_tag: "" });
+      setShowAdd(false);
+      handleSearch("");
+    } catch (e: any) {
+      setError(e.message);
+    }
   };
 
   const results = memoryData?.results || [];
@@ -78,7 +92,8 @@ export default function AIMemoryPage() {
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Local persistent interaction memory. Query past debugging sessions, research breakthroughs, and notes with natural language.
+            Past questions, answers and notes, searched by meaning with local embeddings. Every question you ask in
+            Documents is saved here automatically.
           </p>
         </div>
 
@@ -87,7 +102,44 @@ export default function AIMemoryPage() {
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
           <span>Local SQLite • Zero Cloud Logging</span>
         </div>
+        <button
+          onClick={() => setShowAdd(!showAdd)}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" /> Add note
+        </button>
       </div>
+
+      {error && <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">{error}</div>}
+
+      {showAdd && (
+        <form onSubmit={saveNote} className="glass-panel p-5 rounded-2xl border border-slate-800/80 space-y-3">
+          <input
+            value={newNote.query}
+            onChange={(e) => setNewNote({ ...newNote, query: e.target.value })}
+            placeholder="Title or question (e.g. How did I fix the login timeout?)"
+            className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+          />
+          <textarea
+            value={newNote.answer}
+            onChange={(e) => setNewNote({ ...newNote, answer: e.target.value })}
+            placeholder="What you want to remember…"
+            rows={3}
+            className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+          />
+          <div className="flex gap-2">
+            <input
+              value={newNote.context_tag}
+              onChange={(e) => setNewNote({ ...newNote, context_tag: e.target.value })}
+              placeholder="Tag (optional)"
+              className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-4 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+            />
+            <button type="submit" className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-medium cursor-pointer">
+              Save to memory
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* 1. Natural Language Search Bar & Preset Pills */}
       <div className="glass-panel p-5 rounded-2xl border border-slate-800/80 space-y-4">
@@ -104,7 +156,7 @@ export default function AIMemoryPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Ask memory: 'What was the AWS issue I worked on last month?'..."
+              placeholder="Ask your memory, e.g. 'that serverless timeout bug'"
               className="w-full bg-slate-900 border border-slate-700/80 rounded-xl pl-11 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors shadow-inner"
             />
           </div>
@@ -144,16 +196,15 @@ export default function AIMemoryPage() {
         <div className="p-5 rounded-2xl bg-gradient-to-r from-slate-900/90 via-[#0c1322]/90 to-slate-900/90 border border-cyan-500/30 glass-panel-glow space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-cyan-400" /> Snapdragon On-Device Synthesis
+              <Sparkles className="w-4 h-4 text-cyan-400" /> Answer from your memories
             </span>
             <span className="text-[10px] font-mono text-emerald-400 flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3" /> Hexagon NPU Verified
+              <CheckCircle2 className="w-3 h-3" />
+              {memoryData?.search_mode === "semantic" ? "Semantic search + local model" : memoryData?.search_mode === "keyword" ? "Keyword fallback" : "Local"}
             </span>
           </div>
 
-          <p className="text-sm text-slate-200 leading-relaxed font-sans">
-            {synthesis}
-          </p>
+          <Markdown text={synthesis} />
         </div>
       )}
 
@@ -161,7 +212,7 @@ export default function AIMemoryPage() {
       <div className="space-y-4">
         <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
           <span>INDEXED MEMORY TIMELINE</span>
-          <span>{results.length} RECORDED SESSIONS</span>
+          <span>{results.length} {memoryData?.query ? "MATCHES" : "MEMORIES"}</span>
         </div>
 
         <div className="space-y-3.5">
@@ -194,23 +245,16 @@ export default function AIMemoryPage() {
                       {item.context_tag}
                     </span>
                   )}
+                  {item.relevance_score !== undefined && (
+                    <span className="text-[10px] font-mono text-slate-500">relevance {item.relevance_score}</span>
+                  )}
                 </div>
 
                 <button
-                  onClick={() => handleRestoreContext(item.id)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 transition-all cursor-pointer font-medium"
+                  onClick={() => deleteMemory(item.id)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-xs text-slate-300 transition-all cursor-pointer"
                 >
-                  {restoredId === item.id ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="text-emerald-300">Context Restored to Workspace</span>
-                    </>
-                  ) : (
-                    <>
-                      <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Restore Workspace State</span>
-                    </>
-                  )}
+                  <Trash2 className="w-3.5 h-3.5" /> Delete
                 </button>
               </div>
             </div>

@@ -7,6 +7,7 @@ import ProactiveDrawer, { ProactiveSuggestion } from "@/components/ProactiveDraw
 import JudgeDemoTourModal from "@/components/JudgeDemoTourModal";
 import NpuBenchmarkModal from "@/components/NpuBenchmarkModal";
 import CommandPalette from "@/components/CommandPalette";
+import { API_BASE } from "@/lib/api";
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -14,13 +15,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [isBenchmarkOpen, setIsBenchmarkOpen] = useState(false);
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
 
-  const [workspaceName, setWorkspaceName] = useState("Snapdragon CleanTech & Edge AI");
+  const [workspaceName, setWorkspaceName] = useState("Workspace");
   const [activeItems, setActiveItems] = useState<any[]>([]);
   const [suggestions, setSuggestions] = useState<ProactiveSuggestion[]>([]);
 
   const fetchContextData = async () => {
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/context");
+      const res = await fetch(`${API_BASE}/api/context`);
       if (res.ok) {
         const data = await res.json();
         if (data.workspace?.name) setWorkspaceName(data.workspace.name);

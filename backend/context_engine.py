@@ -48,65 +48,74 @@ class ContextEngine:
         }
 
     def generate_proactive_suggestions(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Heuristic proactive triggers based on active context."""
+        """Rule-based triggers computed from the real context items and database counts."""
         suggestions = []
+        active = [i for i in items if i.get("is_active")]
 
-        # 1. Multiple research papers open
-        papers = [i for i in items if i.get("document_type") == "Research Paper" or ".pdf" in (i.get("file_path") or "").lower()]
+        def title_of(i):
+            return i.get("window_title") or i.get("app_name") or "item"
+
+        # 1. Several research papers open -> offer a comparison
+        papers = [i for i in active if i.get("document_type") == "Research Paper" or ".pdf" in (i.get("file_path") or "").lower()]
         if len(papers) >= 2:
             suggestions.append({
                 "id": "sug-papers-compare",
                 "type": "research",
                 "priority": "high",
                 "badge": "Research Mode",
-                "title": f"You have {len(papers)} research papers open on Solid-State Batteries",
-                "message": "Would you like a cross-paper comparison report and synthesized literature review matrix?",
-                "action_label": "Generate Comparison Matrix",
+                "title": f"You have {len(papers)} research papers open",
+                "message": "Compare them side by side and draft a literature review with the local model.",
+                "action_label": "Open Research Hub",
                 "action_route": "/research",
-                "context_sources": [p.get("window_title") for p in papers[:3]]
+                "context_sources": [title_of(p) for p in papers[:3]],
             })
 
-        # 2. Writing a draft / document missing citations
-        drafts = [i for i in items if "draft" in (i.get("window_title") or "").lower() or "manuscript" in (i.get("window_title") or "").lower()]
+        # 2. A draft is open -> offer a citation check
+        drafts = [i for i in active if any(w in title_of(i).lower() for w in ("draft", "manuscript", "proposal"))]
         if drafts:
             suggestions.append({
                 "id": "sug-citations",
                 "type": "drafting",
                 "priority": "medium",
                 "badge": "Document Assistant",
-                "title": "Your paper draft may be missing citations",
-                "message": "NeuroDesk detected 3 unverified claims regarding cathode degradation without matching references.",
-                "action_label": "Review Missing Citations",
+                "title": f"Draft open: {title_of(drafts[0])}",
+                "message": "Ask your indexed documents for sources that support the claims in this draft.",
+                "action_label": "Ask My Documents",
                 "action_route": "/documents",
-                "context_sources": [drafts[0].get("window_title")]
+                "context_sources": [title_of(drafts[0])],
             })
 
-        # 3. Active code file with potential Snapdragon NPU optimization
-        code_files = [i for i in items if i.get("document_type") == "Code" or any((i.get("file_path") or "").endswith(ext) for ext in [".py", ".ts", ".cpp"])]
+        # 3. Code open -> offer a review
+        code_files = [i for i in active if i.get("document_type") == "Code" or any((i.get("file_path") or "").endswith(ext) for ext in (".py", ".ts", ".tsx", ".js", ".cpp", ".rs"))]
         if code_files:
             suggestions.append({
                 "id": "sug-code-opt",
                 "type": "coding",
                 "priority": "medium",
-                "badge": "Snapdragon NPU",
-                "title": "Vectorized Tensor Loop Detected in Active Code",
-                "message": "Offloading this loop to Qualcomm Hexagon NPU via DirectML will save ~68% CPU power and double throughput.",
+                "badge": "Coding Assistant",
+                "title": f"Code open: {title_of(code_files[0])}",
+                "message": "Paste it into the Coding Assistant for a local bug and performance review.",
                 "action_label": "Open Coding Assistant",
                 "action_route": "/coding",
-                "context_sources": [code_files[0].get("window_title")]
+                "context_sources": [title_of(code_files[0])],
             })
 
-        # 4. End-of-day / session summary
+        # 4. Daily digest from real counters
+        conn = get_connection()
+        calls = conn.execute("SELECT COUNT(*), COALESCE(SUM(output_tokens),0) FROM llm_runs WHERE date(created_at) = date('now')").fetchone()
+        docs = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        mems = conn.execute("SELECT COUNT(*) FROM memories WHERE date(timestamp) = date('now')").fetchone()[0]
+        conn.close()
         suggestions.append({
             "id": "sug-summary-ready",
             "type": "productivity",
             "priority": "low",
-            "badge": "Daily Digest",
-            "title": "A summary of today's work is ready",
-            "message": "Synthesized 4 active sessions, 12 context shifts, and 2 code refactors with zero cloud egress.",
-            "action_label": "View AI Memory Timeline",
+            "badge": "Today",
+            "title": f"{calls[0]} local AI runs today, {calls[1]:,} tokens generated",
+            "message": f"{docs} documents indexed, {mems} new memories saved today. Nothing left this PC.",
+            "action_label": "View AI Memory",
             "action_route": "/memory",
-            "context_sources": ["System Context Engine"]
+            "context_sources": ["NeuroDesk usage log"],
         })
 
         return suggestions

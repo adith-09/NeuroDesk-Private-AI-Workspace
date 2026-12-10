@@ -15,6 +15,7 @@ import {
   X,
   Search
 } from "lucide-react";
+import { API_BASE } from "@/lib/api";
 
 interface ContextItem {
   id: string;
@@ -34,7 +35,7 @@ interface ContextBarProps {
 }
 
 export default function ContextBar({
-  workspaceName = "Snapdragon CleanTech & Edge AI Workspace",
+  workspaceName = "Workspace",
   activeItems = [],
   proactiveCount = 4,
   onOpenDrawer,
@@ -52,7 +53,7 @@ export default function ContextBar({
   const handleScanDesktop = async () => {
     setIsScanningDesktop(true);
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/context/scan-desktop", {
+      const res = await fetch(`${API_BASE}/api/context/scan-desktop`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
@@ -74,7 +75,7 @@ export default function ContextBar({
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      await fetch("http://127.0.0.1:8000/api/context/simulate-switch", {
+      await fetch(`${API_BASE}/api/context/simulate-switch`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -82,7 +83,7 @@ export default function ContextBar({
           window_title: simTitle,
           file_path: `C:/Users/pvdha/Desktop/Projects/${simTitle}`,
           document_type: simDocType,
-          content_preview: `Active context shifted to ${simTitle}. Offloading matrix tensor kernels directly to Hexagon NPU.`
+          content_preview: `Active context shifted to ${simTitle}. Added manually to the workspace context.`
         }),
       });
       setShowSimulateModal(false);
@@ -180,7 +181,7 @@ export default function ContextBar({
           {/* Air-gapped privacy badge */}
           <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300 font-mono">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Snapdragon Air-Gap Sandbox</span>
+            <span>Local-only processing</span>
           </div>
 
           {/* Proactive AI Notification Bell */}
