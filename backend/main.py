@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
@@ -26,7 +27,7 @@ import rag_engine
 from ai_service import ai_service
 from code_runner import execute_user_code, run_live_gemm_benchmark
 from context_engine import context_engine
-from database import get_connection, init_db
+from database import DATA_DIR, get_connection, init_db
 from desktop_scanner import scan_real_desktop_windows
 from knowledge_graph import knowledge_graph_service
 from memory_service import memory_service
@@ -52,7 +53,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
+UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 ALLOWED_EXTS = {"pdf", "docx", "pptx", "txt", "md", "markdown", "csv", "json", "py", "js", "ts"}
@@ -120,10 +121,17 @@ def run_pending_ai_jobs() -> None:
     if not job_lock.acquire(blocking=False):
         return  # already running
     try:
-        st = llm.status()
-        if not (st["online"] and st["chat_model_ready"] and st["embed_model_ready"]):
-            job_state["error"] = st["error"] or "Models not downloaded yet"
-            return
+        # Wait (up to 30 min) for Ollama and the models: in Docker the backend can start
+        # while the ollama-pull container is still downloading them.
+        deadline = time.time() + 30 * 60
+        while True:
+            st = llm.status()
+            if st["online"] and st["chat_model_ready"] and st["embed_model_ready"]:
+                break
+            job_state["error"] = st["error"] or "Waiting for models to finish downloading…"
+            if time.time() > deadline:
+                return
+            time.sleep(10)
         conn = get_connection()
         pending = [r["id"] for r in conn.execute("SELECT id FROM documents WHERE COALESCE(ai_generated,0) = 0").fetchall()]
         conn.close()

@@ -4,7 +4,10 @@ import os
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "neurodesk.db")
+# NEURODESK_DATA_DIR lets Docker keep the database on a persistent volume.
+DATA_DIR = os.environ.get("NEURODESK_DATA_DIR", os.path.dirname(os.path.abspath(__file__)))
+os.makedirs(DATA_DIR, exist_ok=True)
+DB_PATH = os.path.join(DATA_DIR, "neurodesk.db")
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH)

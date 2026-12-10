@@ -82,6 +82,20 @@ npm run dev                                                  # http://localhost:
 On first start the backend analyses the 3 sample documents in the background (watch progress in Settings or
 the sidebar). The very first model load can take a minute or more.
 
+### With Docker (any OS)
+Needs [Docker Desktop](https://www.docker.com/products/docker-desktop/). From the project folder:
+```bash
+docker compose up -d --build                                                   # CPU only
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build   # NVIDIA GPU
+```
+Open http://localhost:3000. The first start downloads ~2.3 GB of models (`docker compose logs -f ollama-pull`
+shows progress). Your data lives in the Docker volume `neurodesk-data` and survives restarts.
+Stop with `docker compose down` (add `-v` to also delete data and models).
+
+The stack is four containers: `ollama` (the model server), `ollama-pull` (downloads the models once, then exits),
+`backend` (FastAPI) and `frontend` (static Next.js export served by nginx). Ports are bound to `127.0.0.1` only:
+the API has no login and can run Python code, so don't expose it to a network as-is.
+
 ### Configuration (environment variables, all optional)
 | Variable | Default | Meaning |
 |---|---|---|
